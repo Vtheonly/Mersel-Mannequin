@@ -106,12 +106,21 @@ class RenderEvidenceTest {
                 check(labels.none { it.startsWith("3D initialization failed:") || it.startsWith("Geometry failed:") }) {
                     labels.joinToString(" | ")
                 }
-                ready=labels.any { it.startsWith("Interactive 3D") }
+                // Still capture actual pixels on an explicit runtime failure rather than
+                // timing out without diagnostic screenshots.
+                ready=labels.any { it.startsWith("Interactive 3D") || it.startsWith("3D viewport unavailable") }
             }
             if(ready) { settle(); return }
             SystemClock.sleep(250)
         }
         error("Renderer did not report readiness")
+    }
+
+    private fun assertViewportVerified(scenario: ActivityScenario<MainActivity>) {
+        scenario.onActivity { activity ->
+            assertTrue("Application did not verify a visible viewport",
+                views(activity).filterIsInstance<TextView>().any { it.text.toString().startsWith("Interactive 3D") })
+        }
     }
 
     private fun capture(scenario: ActivityScenario<MainActivity>, name: String) {
@@ -196,6 +205,7 @@ class RenderEvidenceTest {
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             awaitRenderer(scenario)
             capture(scenario,"00-independent-unlit-probe")
+            assertViewportVerified(scenario)
             val file=File(instrumentation.targetContext.filesDir,"visual-evidence/00-independent-unlit-probe-viewport.png")
             val image=requireNotNull(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
             try {
@@ -221,6 +231,7 @@ class RenderEvidenceTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             awaitRenderer(scenario)
             capture(scenario,"01-front-clean")
+            assertViewportVerified(scenario)
             toggle(scenario,"Reference",true)
             capture(scenario,"02-front-reference")
             select(scenario,0,1)
