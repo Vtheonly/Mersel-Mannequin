@@ -1,0 +1,1862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Dress-Form Draping Balance — Side Profile (Côté Latéral)</title>
+
+  <!-- Fonts for high-contrast projector legibility (Latin + Arabic + Monospace) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&family=IBM+Plex+Sans+Arabic:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Three.js r128 (non-module global build so single-file HTML works even via file://) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    :root {
+      --bg-paper: #f6f4ef;
+      --bg-panel: rgba(255, 255, 255, 0.90);
+      --bg-panel-solid: #ffffff;
+      --ink: #0f172a;
+      --ink-sec: #334155;
+      --ink-muted: #64748b;
+      --border: rgba(15, 23, 42, 0.14);
+      --border-strong: rgba(15, 23, 42, 0.28);
+
+      --tape-red: #d92626;
+      --blue: #1d4ed8;
+      --blue-soft: rgba(29, 78, 216, 0.10);
+      --emerald: #047857;
+      --emerald-soft: rgba(4, 120, 87, 0.11);
+      --amber: #b45309;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --crimson-soft: rgba(217, 38, 38, 0.10);
+
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+
+      --font-sans: 'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --font-ar: 'IBM Plex Sans Arabic', 'Tahoma', 'Segoe UI', sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-paper);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Architectural / Atelier Drafting Grid Backdrop */
+    .drafting-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background-color: var(--bg-paper);
+      background-image:
+        linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+        linear-gradient(to right, rgba(15, 23, 42, 0.02) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.02) 1px, transparent 1px);
+      background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+      pointer-events: none;
+    }
+
+    /* Radial soft vignette focusing eye on lecture stage */
+    .drafting-bg::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 58% 48%, rgba(255,255,255,0.45) 0%, rgba(246,244,239,0.2) 60%, rgba(226,221,211,0.45) 100%);
+    }
+
+    /* Main Full-Screen Lecture Frame */
+    .lecture-shell {
+      position: relative;
+      z-index: 1;
+      width: 100vw;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      padding: clamp(14px, 1.8vh, 24px) clamp(20px, 2.5vw, 44px);
+      gap: clamp(10px, 1.2vh, 18px);
+    }
+
+    /* ======================== TOP HEADER ======================== */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding-bottom: clamp(10px, 1.1vh, 16px);
+      border-bottom: 2px solid var(--border);
+      opacity: 0;
+      transform: translateY(-16px);
+      animation: headerEnter 0.9s var(--ease-out) 0.1s forwards;
+    }
+
+    @keyframes headerEnter {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .title-cluster {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .segment-pill-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .segment-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--ink);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: clamp(14px, 1.15vw, 18px);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 5px 14px;
+      border-radius: 6px;
+      transition: background-color 0.5s var(--ease-out);
+    }
+
+    .segment-pill.is-error { background: var(--tape-red); }
+    .segment-pill.is-success { background: var(--emerald); }
+    .segment-pill.is-blue { background: var(--blue); }
+
+    .ar-topic-chip {
+      font-family: var(--font-ar);
+      font-weight: 700;
+      font-size: clamp(16px, 1.35vw, 22px);
+      color: var(--ink-sec);
+      background: rgba(15, 23, 42, 0.06);
+      padding: 3px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      direction: rtl;
+    }
+
+    .main-title-mask {
+      overflow: hidden;
+    }
+
+    .main-title {
+      font-size: clamp(26px, 2.85vw, 46px);
+      font-weight: 700;
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      transition: transform 0.65s var(--ease-out), opacity 0.55s var(--ease-out);
+    }
+
+    .main-title.is-transitioning {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+
+    /* Timeline Segment Stepper (Top Right) */
+    .timeline-stepper {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .step-nodes {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .step-node {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: 1.5px solid var(--border);
+      background: rgba(255,255,255,0.65);
+      font-family: var(--font-mono);
+      font-size: clamp(13px, 1.05vw, 17px);
+      font-weight: 700;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: all 0.4s var(--ease-out);
+    }
+
+    .step-node.is-done {
+      border-color: rgba(15, 23, 42, 0.3);
+      color: var(--ink);
+      background: rgba(255,255,255,0.92);
+    }
+
+    .step-node.is-active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+    }
+
+    .clock-readout {
+      font-family: var(--font-mono);
+      font-size: clamp(14px, 1.1vw, 18px);
+      font-weight: 600;
+      color: var(--ink-sec);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* ======================== CENTER 3D STAGE ======================== */
+    .stage-area {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+    }
+
+    #webgl-stage {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+    }
+
+    #callout-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    #callout-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    /* 3D Projected Callout Badges (Projector Sized!) */
+    .pin-callout {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 15px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+      white-space: nowrap;
+      opacity: 0;
+      transform: translate(-100%, -50%) scale(0.92);
+      transition: opacity 0.45s var(--ease-out);
+      will-change: transform, opacity;
+    }
+
+    .pin-callout.is-right {
+      transform: translate(0%, -50%) scale(0.92);
+    }
+
+    .pin-callout .ar {
+      font-family: var(--font-ar);
+      font-size: clamp(18px, 1.55vw, 26px);
+      font-weight: 700;
+      color: var(--ink);
+      direction: rtl;
+    }
+
+    .pin-callout .en {
+      font-family: var(--font-mono);
+      font-size: clamp(14px, 1.1vw, 18px);
+      font-weight: 700;
+      color: var(--ink-muted);
+      border-left: 1.5px solid var(--border-strong);
+      padding-left: 9px;
+    }
+
+    .pin-callout.is-blue {
+      border-color: var(--blue);
+      background: rgba(239, 246, 255, 0.96);
+    }
+    .pin-callout.is-blue .ar { color: var(--blue); }
+
+    .pin-callout.is-red {
+      border-color: var(--tape-red);
+      background: rgba(254, 242, 242, 0.96);
+    }
+    .pin-callout.is-red .ar { color: var(--tape-red); }
+
+    .pin-callout.is-emerald {
+      border-color: var(--emerald);
+      background: rgba(236, 253, 245, 0.96);
+    }
+    .pin-callout.is-emerald .ar { color: var(--emerald); }
+
+    /* Floating Left Concept Card */
+    .concept-card {
+      position: absolute;
+      left: 0;
+      top: 50%;
+      transform: translateY(-50%) translateX(0);
+      width: clamp(320px, 34vw, 560px);
+      z-index: 4;
+      background: var(--bg-panel);
+      backdrop-filter: blur(10px);
+      border: 2px solid var(--border-strong);
+      border-left: 7px solid var(--ink);
+      border-radius: 14px;
+      padding: clamp(18px, 2.2vh, 30px) clamp(20px, 2vw, 32px);
+      box-shadow: 0 18px 46px rgba(15, 23, 42, 0.08);
+      transition:
+        opacity 0.65s var(--ease-out),
+        transform 0.75s var(--ease-out),
+        border-left-color 0.5s var(--ease-out);
+    }
+
+    .concept-card.is-hidden {
+      opacity: 0;
+      transform: translateY(-50%) translateX(-44px);
+      pointer-events: none;
+    }
+
+    .concept-card.accent-blue { border-left-color: var(--blue); }
+    .concept-card.accent-red { border-left-color: var(--tape-red); }
+    .concept-card.accent-emerald { border-left-color: var(--emerald); }
+    .concept-card.accent-amber { border-left-color: var(--amber); }
+
+    .card-kicker {
+      font-family: var(--font-mono);
+      font-size: clamp(14px, 1.15vw, 18px);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin-bottom: 8px;
+      transition: opacity 0.45s var(--ease-out), transform 0.55s var(--ease-out);
+    }
+
+    .card-heading {
+      font-size: clamp(24px, 2.2vw, 36px);
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--ink);
+      margin-bottom: 12px;
+      transition: opacity 0.45s var(--ease-out), transform 0.55s var(--ease-out);
+    }
+
+    .card-body {
+      font-size: clamp(18px, 1.45vw, 24px);
+      line-height: 1.45;
+      color: var(--ink-sec);
+      font-weight: 500;
+      margin-bottom: 16px;
+      transition: opacity 0.45s var(--ease-out), transform 0.55s var(--ease-out);
+    }
+
+    .card-ar-quote {
+      font-family: var(--font-ar);
+      font-size: clamp(19px, 1.55vw, 25px);
+      font-weight: 700;
+      line-height: 1.5;
+      direction: rtl;
+      color: var(--ink);
+      background: rgba(15, 23, 42, 0.05);
+      border-right: 5px solid var(--tape-red);
+      padding: 10px 14px;
+      border-radius: 6px;
+      margin-bottom: 16px;
+      transition: opacity 0.45s var(--ease-out), transform 0.55s var(--ease-out);
+    }
+
+    .card-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      list-style: none;
+    }
+
+    .card-list-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 13px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.85);
+      border: 1.5px solid var(--border);
+      font-size: clamp(17px, 1.3vw, 22px);
+      font-weight: 600;
+      color: var(--ink);
+      opacity: 0;
+      transform: translateX(-14px);
+      transition: opacity 0.5s var(--ease-out), transform 0.55s var(--ease-out), border-color 0.4s;
+    }
+
+    .card-list-item.is-shown {
+      opacity: 1;
+      transform: translateX(0);
+    }
+
+    .card-list-item .ar-tag {
+      font-family: var(--font-ar);
+      font-weight: 700;
+      color: var(--ink-sec);
+      direction: rtl;
+    }
+
+    .badge-chip {
+      font-family: var(--font-mono);
+      font-size: clamp(14px, 1.1vw, 17px);
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 5px;
+    }
+
+    .badge-removed { background: rgba(100, 116, 139, 0.14); color: #475569; text-decoration: line-through; }
+    .badge-kept { background: var(--emerald-soft); color: var(--emerald); }
+    .badge-error { background: var(--crimson-soft); color: var(--tape-red); }
+    .badge-ok { background: var(--emerald-soft); color: var(--emerald); }
+
+    .text-swap-out {
+      opacity: 0 !important;
+      transform: translateY(10px) !important;
+    }
+
+    /* Prediction Banner (Interactive Mental Model Building) */
+    .predict-banner {
+      position: absolute;
+      left: 0;
+      bottom: 18px;
+      width: clamp(320px, 34vw, 560px);
+      z-index: 5;
+      background: #fffbeb;
+      border: 2.5px solid var(--amber);
+      border-radius: 12px;
+      padding: 14px 20px;
+      box-shadow: 0 14px 36px rgba(180, 83, 9, 0.16);
+      opacity: 0;
+      transform: translateY(20px);
+      transition: opacity 0.55s var(--ease-out), transform 0.6s var(--ease-out);
+      pointer-events: none;
+    }
+
+    .predict-banner.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .predict-label {
+      font-family: var(--font-mono);
+      font-size: clamp(14px, 1.1vw, 18px);
+      font-weight: 700;
+      color: var(--amber);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+
+    .predict-text {
+      font-size: clamp(18px, 1.45vw, 23px);
+      font-weight: 700;
+      line-height: 1.35;
+      color: var(--ink);
+    }
+
+    /* Side-by-Side Comparison Headers (Segment 6 & 7) */
+    .comparison-headers {
+      position: absolute;
+      top: 4px;
+      left: 0;
+      right: 0;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4vw;
+      padding: 0 4vw;
+      z-index: 4;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(-16px);
+      transition: opacity 0.65s var(--ease-out), transform 0.7s var(--ease-out);
+    }
+
+    .comparison-headers.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .comp-pill {
+      justify-self: center;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 24px;
+      border-radius: 10px;
+      border: 2.5px solid;
+      background: rgba(255, 255, 255, 0.94);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.10);
+    }
+
+    .comp-pill.is-wrong { border-color: var(--tape-red); }
+    .comp-pill.is-right { border-color: var(--emerald); }
+
+    .comp-pill-title {
+      font-size: clamp(20px, 1.75vw, 28px);
+      font-weight: 700;
+    }
+
+    .comp-pill.is-wrong .comp-pill-title { color: var(--tape-red); }
+    .comp-pill.is-right .comp-pill-title { color: var(--emerald); }
+
+    .comp-pill-ar {
+      font-family: var(--font-ar);
+      font-size: clamp(20px, 1.75vw, 28px);
+      font-weight: 700;
+      color: var(--ink);
+      direction: rtl;
+    }
+
+    /* ======================== BOTTOM DUAL-LAYER BAR ======================== */
+    .dual-layer-bar {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: clamp(12px, 1.5vw, 22px);
+      opacity: 0;
+      transform: translateY(20px);
+      animation: barEnter 0.9s var(--ease-out) 0.25s forwards;
+    }
+
+    @keyframes barEnter {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .layer-box {
+      background: var(--bg-panel);
+      backdrop-filter: blur(8px);
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: clamp(12px, 1.4vh, 18px) clamp(16px, 1.7vw, 24px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+      min-height: 112px;
+    }
+
+    .layer-box.intuition {
+      border-top: 5px solid var(--blue);
+    }
+
+    .layer-box.implementation {
+      border-top: 5px solid var(--ink);
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .layer-tag {
+      font-family: var(--font-mono);
+      font-size: clamp(13px, 1.05vw, 17px);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--blue);
+    }
+
+    .layer-box.implementation .layer-tag {
+      color: var(--ink-muted);
+    }
+
+    .layer-main-text {
+      font-size: clamp(19px, 1.5vw, 25px);
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--ink);
+      transition: opacity 0.45s var(--ease-out), transform 0.55s var(--ease-out);
+    }
+
+    .impl-left {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .impl-equation {
+      font-family: var(--font-mono);
+      font-size: clamp(17px, 1.38vw, 23px);
+      font-weight: 700;
+      color: var(--ink);
+      transition: opacity 0.45s var(--ease-out);
+    }
+
+    .telemetry-grid {
+      display: flex;
+      align-items: center;
+      gap: clamp(10px, 1.2vw, 20px);
+      flex-wrap: wrap;
+    }
+
+    .metric-pill {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.05);
+      border: 1.5px solid var(--border);
+      padding: 4px 12px;
+      border-radius: 7px;
+      transition: all 0.35s var(--ease-out);
+    }
+
+    .metric-pill.is-alert {
+      background: var(--crimson-soft);
+      border-color: rgba(217, 38, 38, 0.4);
+    }
+
+    .metric-pill.is-good {
+      background: var(--emerald-soft);
+      border-color: rgba(4, 120, 87, 0.4);
+    }
+
+    .metric-key {
+      font-family: var(--font-mono);
+      font-size: clamp(13px, 1vw, 16px);
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: clamp(18px, 1.45vw, 24px);
+      font-weight: 700;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-pill.is-alert .metric-val { color: var(--tape-red); }
+    .metric-pill.is-good .metric-val { color: var(--emerald); }
+
+    /* Live SVG Spirit Level / Angle Gauge */
+    .level-gauge-wrap {
+      width: clamp(170px, 15vw, 235px);
+      height: clamp(78px, 8.5vh, 102px);
+      background: #ffffff;
+      border: 1.5px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .level-gauge-svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    /* Ultra-clean Discreet Timeline Scrubber at bottom edge */
+    .scrubber-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 22px;
+      z-index: 20;
+      display: flex;
+      align-items: flex-end;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .scrubber-track {
+      width: 100%;
+      height: 5px;
+      background: rgba(15, 23, 42, 0.10);
+      transition: height 0.25s var(--ease-out);
+      position: relative;
+    }
+
+    .scrubber-bar:hover .scrubber-track {
+      height: 10px;
+    }
+
+    .scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--blue) 0%, var(--tape-red) 55%, var(--emerald) 100%);
+      transition: width 0.05s linear;
+    }
+
+    .playback-chip {
+      position: fixed;
+      right: clamp(20px, 2.5vw, 44px);
+      bottom: 12px;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      cursor: pointer;
+      border: none;
+    }
+
+    body:hover .playback-chip {
+      opacity: 0.92;
+    }
+  </style>
+</head>
+<body>
+  <div class="drafting-bg"></div>
+
+  <div class="lecture-shell">
+    <!-- TOP HEADER -->
+    <header class="top-bar">
+      <div class="title-cluster">
+        <div class="segment-pill-row">
+          <span id="seg-pill" class="segment-pill">01 · 3D ANATOMICAL REFERENCE</span>
+          <span id="ar-topic-chip" class="ar-topic-chip">توازن الخطوط الأفقية · المانكان ٣D</span>
+        </div>
+        <div class="main-title-mask">
+          <h1 id="main-title" class="main-title">Horizontal Balance Planes on the 3D Dress Form</h1>
+        </div>
+      </div>
+
+      <div class="timeline-stepper">
+        <div class="step-nodes" id="step-nodes">
+          <button class="step-node is-active" data-seg="0" title="01: 3D Torso Seed">01</button>
+          <button class="step-node" data-seg="1" title="02: Side Profile & 4 Pins">02</button>
+          <button class="step-node" data-seg="2" title="03: Isolate Horizontal Lines">03</button>
+          <button class="step-node" data-seg="3" title="04: Crooked Error Model">04</button>
+          <button class="step-node" data-seg="4" title="05: Level Alignment Morph">05</button>
+          <button class="step-node" data-seg="5" title="06: Side-by-Side Comparison">06</button>
+          <button class="step-node" data-seg="6" title="07: Full 360° Verification">07</button>
+        </div>
+        <div class="clock-readout">
+          <span id="phase-label">SEGMENT 1 / 7</span>
+          <span id="time-display">00:00 / 01:15</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN 3D LECTURE STAGE -->
+    <main class="stage-area">
+      <canvas id="webgl-stage"></canvas>
+
+      <!-- Dynamic 3D-to-2D Vector Leaders & Comparison Guides -->
+      <svg id="callout-svg" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+
+      <!-- Dynamic 3D-Tracked Callout Badges (Pins 1-4, ±1 cm, 90°/86°, Δh) -->
+      <div id="callout-layer"></div>
+
+      <!-- Comparison Top Headers (Segment 6 & 7) -->
+      <div id="comparison-headers" class="comparison-headers">
+        <div class="comp-pill is-wrong">
+          <span class="comp-pill-title">WRONG · Subtle Tilt (~3°)</span>
+          <span class="comp-pill-ar">خطوط عوج / مديكاليين</span>
+        </div>
+        <div class="comp-pill is-right">
+          <span class="comp-pill-title">CORRECT · True Level (0.0°)</span>
+          <span class="comp-pill-ar">خطوط مسڨمين / متساويين</span>
+        </div>
+      </div>
+
+      <!-- Left Progressive Concept Card -->
+      <section id="concept-card" class="concept-card accent-blue">
+        <div id="card-kicker" class="card-kicker">CONCEPT · 3D DRAPING GEOMETRY</div>
+        <h2 id="card-heading" class="card-heading">Why Horizontal Tapes Matter</h2>
+        <p id="card-body" class="card-body">A dress form is a curved 3D volume. Every horizontal tape must lie on a true flat plane perpendicular to gravity.</p>
+        <div id="card-ar-quote" class="card-ar-quote">الخطوط الأفقية تحدد توازن القماش حول المانكان</div>
+        <ul id="card-list" class="card-list"></ul>
+      </section>
+
+      <!-- Active Prediction Box (Principle 8) -->
+      <div id="predict-banner" class="predict-banner">
+        <div class="predict-label">PREDICT BEFORE WE REVEAL</div>
+        <div id="predict-text" class="predict-text">If the side tapes tilt by just ~3°, is that small enough to ignore—or does it break the ±1 cm balance?</div>
+      </div>
+    </main>
+
+    <!-- DUAL-LAYER FOOTER -->
+    <footer class="dual-layer-bar">
+      <div class="layer-box intuition">
+        <div class="layer-tag">INTUITION LAYER · CONCEPTUAL</div>
+        <div id="intuition-text" class="layer-main-text">Imagine slicing the mannequin with calm water levels: every point on a ring sits at the exact same floor height.</div>
+      </div>
+
+      <div class="layer-box implementation">
+        <div class="impl-left">
+          <div class="layer-tag">IMPLEMENTATION LAYER · GEOMETRIC RULE</div>
+          <div id="impl-equation" class="impl-equation">y(θ) = y₀  ⇒  Δh = 0.0 cm  &amp;  Tape ⊥ Plumb (90.0°)</div>
+          <div class="telemetry-grid">
+            <div id="pill-tilt" class="metric-pill">
+              <span class="metric-key">MAX TILT</span>
+              <span id="val-tilt" class="metric-val">0.0°</span>
+            </div>
+            <div id="pill-drift" class="metric-pill">
+              <span class="metric-key">SIDE DRIFT Δh</span>
+              <span id="val-drift" class="metric-val">0.0 cm</span>
+            </div>
+            <div id="pill-angle" class="metric-pill">
+              <span class="metric-key">SIDE ANGLE</span>
+              <span id="val-angle" class="metric-val">90.0°</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Synchronized Real-Time 2D Cross-Section / Spirit-Level Diagram -->
+        <div class="level-gauge-wrap">
+          <svg class="level-gauge-svg" viewBox="0 0 210 88">
+            <!-- Tolerance band ±1 cm -->
+            <rect x="26" y="34" width="158" height="20" rx="3" fill="rgba(4, 120, 87, 0.08)" stroke="rgba(4, 120, 87, 0.25)" stroke-dasharray="3,3" />
+            <!-- Reference horizontal baseline (0.0°) -->
+            <line x1="16" y1="44" x2="194" y2="44" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4" />
+            <!-- Vertical plumb axis -->
+            <line x1="105" y1="10" x2="105" y2="78" stroke="#334155" stroke-width="2" />
+            <!-- 90 deg corner box -->
+            <rect id="gauge-right-angle" x="105" y="34" width="10" height="10" fill="none" stroke="#047857" stroke-width="1.8" />
+            <!-- Live tilting tape bar -->
+            <line id="gauge-tape-line" x1="22" y1="44" x2="188" y2="44" stroke="#d92626" stroke-width="4.5" stroke-linecap="round" />
+            <!-- Front/Back markers -->
+            <text x="16" y="18" font-family="IBM Plex Mono" font-size="10.5" font-weight="700" fill="#475569">BACK</text>
+            <text x="160" y="18" font-family="IBM Plex Mono" font-size="10.5" font-weight="700" fill="#475569">FRONT</text>
+            <text id="gauge-status-txt" x="105" y="84" text-anchor="middle" font-family="IBM Plex Mono" font-size="11" font-weight="700" fill="#047857">LEVEL 0.0° · ⊥ 90°</text>
+          </svg>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Discreet Timeline Scrub Bar & Play/Pause Control -->
+  <div id="scrubber-bar" class="scrubber-bar" title="Click or drag to scrub timeline">
+    <div class="scrubber-track">
+      <div id="scrubber-fill" class="scrubber-fill"></div>
+    </div>
+  </div>
+  <button id="playback-chip" class="playback-chip">❚❚ PAUSE (SPACE)</button>
+
+  <script>
+  (() => {
+    "use strict";
+
+    /* =========================================================================
+       1. MATHEMATICAL UTILITIES & EASING CURVES
+       ========================================================================= */
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / (e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const easeOutCubic = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+    const easeInOutCubic = (x) => {
+      const t = clamp(x, 0, 1);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+
+    // Smooth piecewise linear / monotone spline over keyframe array [[t, val], ...]
+    function evalProfile(keys, t) {
+      if (t <= keys[0][0]) return keys[0][1];
+      if (t >= keys[keys.length - 1][0]) return keys[keys.length - 1][1];
+      for (let i = 0; i < keys.length - 1; i++) {
+        const [t0, v0] = keys[i];
+        const [t1, v1] = keys[i + 1];
+        if (t >= t0 && t <= t1) {
+          // Catmull-Rom tangent smoothing using neighbor keys
+          const p0 = keys[Math.max(0, i - 1)][1];
+          const p3 = keys[Math.min(keys.length - 1, i + 2)][1];
+          const u = (t - t0) / (t1 - t0);
+          const u2 = u * u;
+          const u3 = u2 * u;
+          return 0.5 * (
+            (2 * v0) +
+            (-p0 + v1) * u +
+            (2 * p0 - 5 * v0 + 4 * v1 - p3) * u2 +
+            (-p0 + 3 * v0 - 3 * v1 + p3) * u3
+          );
+        }
+      }
+      return keys[keys.length - 1][1];
+    }
+
+    /* =========================================================================
+       2. ANATOMICAL 3D DRESS FORM PARAMETRIC SURFACE
+       Height t in [0, 1] -> y in [-1.09, +1.39] (Waist at t = 0.44 => y = 0)
+       Angle theta in [0, 2π]:
+         0      => Front (+Z)
+         π/2    => Left  (+X)
+         π      => Back  (-Z)
+         3π/2   => Right (-X) — Side Profile facing camera (Bust faces RIGHT)
+       ========================================================================= */
+    const TORSO_H = 2.48;
+
+    const RX_KEYS = [
+      [0.00, 0.46],
+      [0.03, 0.54],
+      [0.14, 0.59], // Full Hip
+      [0.28, 0.52], // High Hip
+      [0.44, 0.385], // Waist
+      [0.56, 0.465], // Lower Rib
+      [0.65, 0.54], // Bust width
+      [0.76, 0.495], // Armhole indent
+      [0.84, 0.535], // Shoulder tip
+      [0.885, 0.32], // Shoulder slope
+      [0.92, 0.185], // Neck base
+      [1.00, 0.175]  // Neck top
+    ];
+
+    const RZ_FRONT_KEYS = [
+      [0.00, 0.28],
+      [0.03, 0.33],
+      [0.14, 0.35], // Hip front
+      [0.28, 0.34], // Abdomen
+      [0.44, 0.265], // Waist front
+      [0.55, 0.35], // Under-bust
+      [0.65, 0.46], // Bust apex
+      [0.74, 0.36], // Upper chest
+      [0.84, 0.25], // Clavicle
+      [0.92, 0.185], // Neck base
+      [1.00, 0.175]
+    ];
+
+    const RZ_BACK_KEYS = [
+      [0.00, 0.30],
+      [0.03, 0.38],
+      [0.14, 0.435], // Glute projection
+      [0.28, 0.345], // Upper hip back
+      [0.44, 0.265], // Lumbar curve
+      [0.56, 0.33], // Mid back
+      [0.67, 0.39], // Shoulder blades
+      [0.78, 0.345], // Upper back
+      [0.86, 0.245], // Nape
+      [0.92, 0.185],
+      [1.00, 0.175]
+    ];
+
+    // Subtle centerline forward/back posture shift (natural spine S-curve)
+    const Z_SHIFT_KEYS = [
+      [0.00, -0.02],
+      [0.14, -0.025],
+      [0.44,  0.005],
+      [0.65,  0.025],
+      [0.85,  0.00],
+      [0.92, -0.01],
+      [1.00, -0.01]
+    ];
+
+    function evalMannequin(t, theta, out = new THREE.Vector3()) {
+      const tc = clamp(t, 0, 1);
+      const y = (tc - 0.44) * TORSO_H;
+
+      let rx = evalProfile(RX_KEYS, tc);
+      const rzf = evalProfile(RZ_FRONT_KEYS, tc);
+      const rzb = evalProfile(RZ_BACK_KEYS, tc);
+      const zShift = evalProfile(Z_SHIFT_KEYS, tc);
+
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      // Smooth front/back blend
+      const frontBlend = 0.5 + 0.5 * (1.28 * cosT / (1 + 0.28 * Math.abs(cosT)));
+      let rz = lerp(rzb, rzf, frontBlend);
+
+      // Subtle twin-bust shaping around t = 0.65 (soft linen tailoring form)
+      const bustEnv = Math.exp(-Math.pow((tc - 0.645) / 0.095, 2));
+      const wrapTheta = Math.atan2(sinT, cosT); // [-π, π]
+      const twinPeak = Math.exp(-Math.pow((wrapTheta - 0.38) / 0.28, 2)) +
+                       Math.exp(-Math.pow((wrapTheta + 0.38) / 0.28, 2));
+      const sternumDip = Math.exp(-Math.pow(wrapTheta / 0.17, 2));
+      rz += bustEnv * (0.045 * twinPeak - 0.018 * sternumDip);
+
+      // Subtle armhole side flattening around t = [0.68..0.84]
+      const armEnv = Math.exp(-Math.pow((tc - 0.765) / 0.068, 2));
+      const sideFactor = Math.pow(Math.abs(sinT), 6);
+      rx -= armEnv * 0.032 * sideFactor;
+
+      // Slight squircle fullness at waist/hip so profile isn't razor-sharp elliptical
+      const sq = 1.0 + 0.03 * Math.pow(Math.sin(2 * theta), 2) * smoothstep(0.05, 0.2, tc) * (1 - smoothstep(0.84, 0.92, tc));
+
+      const x = rx * sq * sinT;
+      const z = rz * sq * cosT + zShift;
+
+      out.set(x, y, z);
+      return out;
+    }
+
+    const _pU = new THREE.Vector3();
+    const _pD = new THREE.Vector3();
+    const _pL = new THREE.Vector3();
+    const _pR = new THREE.Vector3();
+    const _dT = new THREE.Vector3();
+    const _dTh = new THREE.Vector3();
+
+    function evalNormal(t, theta, out = new THREE.Vector3()) {
+      const epsT = 0.002;
+      const epsTh = 0.005;
+      evalMannequin(clamp(t + epsT, 0, 1), theta, _pU);
+      evalMannequin(clamp(t - epsT, 0, 1), theta, _pD);
+      evalMannequin(t, theta + epsTh, _pR);
+      evalMannequin(t, theta - epsTh, _pL);
+      _dT.subVectors(_pU, _pD);
+      _dTh.subVectors(_pR, _pL);
+      // Outward normal: dP/dtheta x dP/dt
+      out.crossVectors(_dTh, _dT).normalize();
+      return out;
+    }
+
+    /* =========================================================================
+       3. PROCEDURAL WOVEN LINEN & WOOD TEXTURES
+       ========================================================================= */
+    function createLinenTextures() {
+      const size = 512;
+      const colCanvas = document.createElement("canvas");
+      colCanvas.width = size;
+      colCanvas.height = size;
+      const ctx = colCanvas.getContext("2d");
+
+      const bumpCanvas = document.createElement("canvas");
+      bumpCanvas.width = size;
+      bumpCanvas.height = size;
+      const bctx = bumpCanvas.getContext("2d");
+
+      // Warm natural dress-form beige
+      ctx.fillStyle = "#E6D6BD";
+      ctx.fillRect(0, 0, size, size);
+
+      bctx.fillStyle = "#808080";
+      bctx.fillRect(0, 0, size, size);
+
+      // Subtle warp and weft threads
+      for (let i = 0; i < size; i += 3) {
+        const v = (Math.sin(i * 1.7) * 0.5 + 0.5);
+        ctx.fillStyle = i % 6 === 0 ? "rgba(175, 152, 120, 0.14)" : "rgba(255, 250, 240, 0.12)";
+        ctx.fillRect(i, 0, 1.5, size);
+        ctx.fillRect(0, i, size, 1.5);
+
+        bctx.fillStyle = `rgba(${110 + Math.round(v * 35)}, ${110 + Math.round(v * 35)}, ${110 + Math.round(v * 35)}, 0.45)`;
+        bctx.fillRect(i, 0, 1.5, size);
+        bctx.fillRect(0, i, size, 1.5);
+      }
+
+      // Organic linen slubs
+      for (let k = 0; k < 2200; k++) {
+        const x = (Math.sin(k * 91.7) * 0.5 + 0.5) * size;
+        const y = (Math.cos(k * 43.3) * 0.5 + 0.5) * size;
+        const w = 1 + (k % 5);
+        ctx.fillStyle = k % 2 === 0 ? "rgba(155, 130, 98, 0.08)" : "rgba(255, 252, 246, 0.10)";
+        ctx.fillRect(x, y, w, 1.2);
+      }
+
+      const map = new THREE.CanvasTexture(colCanvas);
+      map.wrapS = THREE.RepeatWrapping;
+      map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(4, 4);
+
+      const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+      bumpMap.wrapS = THREE.RepeatWrapping;
+      bumpMap.wrapT = THREE.RepeatWrapping;
+      bumpMap.repeat.set(4, 4);
+
+      return { map, bumpMap };
+    }
+
+    function createWoodTexture() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#8C5A35";
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 2) {
+        const g = Math.sin(y * 0.18) * 14 + Math.sin(y * 0.55) * 6;
+        ctx.fillStyle = `rgba(${105 + g}, ${65 + g * 0.6}, ${35 + g * 0.3}, 0.35)`;
+        ctx.fillRect(0, y, 256, 2);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    /* =========================================================================
+       4. DYNAMIC 3D SURFACE-HUGGING TAPE RIBBON BUILDER (ZERO-GC)
+       ========================================================================= */
+    function createRibbonMesh(numSamples, material, closed = true) {
+      const ringCount = numSamples + 1;
+      const vertsPerRing = 4;
+      const pos = new Float32Array(ringCount * vertsPerRing * 3);
+      const indices = [];
+
+      for (let i = 0; i < numSamples; i++) {
+        const a0 = i * 4;
+        const b0 = (i + 1) * 4;
+        // Top bevel face (1 -> 2)
+        indices.push(a0 + 1, a0 + 2, b0 + 1, a0 + 2, b0 + 2, b0 + 1);
+        // Outer face (2 -> 3)
+        indices.push(a0 + 2, a0 + 3, b0 + 2, a0 + 3, b0 + 3, b0 + 2);
+        // Bottom bevel face (3 -> 0)
+        indices.push(a0 + 3, a0 + 0, b0 + 3, a0 + 0, b0 + 0, b0 + 3);
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geom.setIndex(indices);
+      const mesh = new THREE.Mesh(geom, material);
+      mesh.userData.numSamples = numSamples;
+      mesh.userData.closed = closed;
+      mesh.userData.pts = Array.from({ length: ringCount }, () => new THREE.Vector3());
+      mesh.userData.norms = Array.from({ length: ringCount }, () => new THREE.Vector3());
+      return mesh;
+    }
+
+    const _tan = new THREE.Vector3();
+    const _bin = new THREE.Vector3();
+
+    function updateRibbonCurve(mesh, sampleFn, halfWidth = 0.012, thickness = 0.0085, lift = 0.0055) {
+      const nSeg = mesh.userData.numSamples;
+      const closed = mesh.userData.closed;
+      const pts = mesh.userData.pts;
+      const norms = mesh.userData.norms;
+
+      for (let i = 0; i <= nSeg; i++) {
+        const u = i / nSeg;
+        const { t, theta } = sampleFn(u);
+        evalMannequin(t, theta, pts[i]);
+        evalNormal(t, theta, norms[i]);
+        pts[i].addScaledVector(norms[i], lift);
+      }
+
+      const posAttr = mesh.geometry.attributes.position;
+      const arr = posAttr.array;
+
+      for (let i = 0; i <= nSeg; i++) {
+        const iPrev = i === 0 ? (closed ? nSeg - 1 : 0) : i - 1;
+        const iNext = i === nSeg ? (closed ? 1 : nSeg) : i + 1;
+        _tan.subVectors(pts[iNext], pts[iPrev]).normalize();
+        const n = norms[i];
+        _bin.crossVectors(n, _tan).normalize();
+
+        const c = pts[i];
+        const base = i * 12;
+
+        // v0: inner bottom
+        arr[base + 0] = c.x - _bin.x * halfWidth;
+        arr[base + 1] = c.y - _bin.y * halfWidth;
+        arr[base + 2] = c.z - _bin.z * halfWidth;
+
+        // v1: inner top
+        arr[base + 3] = c.x + _bin.x * halfWidth;
+        arr[base + 4] = c.y + _bin.y * halfWidth;
+        arr[base + 5] = c.z + _bin.z * halfWidth;
+
+        // v2: outer top
+        arr[base + 6] = arr[base + 3] + n.x * thickness;
+        arr[base + 7] = arr[base + 4] + n.y * thickness;
+        arr[base + 8] = arr[base + 5] + n.z * thickness;
+
+        // v3: outer bottom
+        arr[base + 9]  = arr[base + 0] + n.x * thickness;
+        arr[base + 10] = arr[base + 1] + n.y * thickness;
+        arr[base + 11] = arr[base + 2] + n.z * thickness;
+      }
+
+      posAttr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+
+    /* =========================================================================
+       5. COMPLETE 3D MANNEQUIN RIG BUILDER
+       ========================================================================= */
+    const linenTex = createLinenTextures();
+    const woodTex = createWoodTexture();
+
+    function buildTorsoGeometry() {
+      const T_SEGS = 96;
+      const R_SEGS = 96;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      const p = new THREE.Vector3();
+      for (let i = 0; i <= T_SEGS; i++) {
+        const t = i / T_SEGS;
+        for (let j = 0; j <= R_SEGS; j++) {
+          const theta = (j / R_SEGS) * Math.PI * 2;
+          evalMannequin(t, theta, p);
+          positions.push(p.x, p.y, p.z);
+          uvs.push(j / R_SEGS, t * 1.4);
+        }
+      }
+
+      for (let i = 0; i < T_SEGS; i++) {
+        for (let j = 0; j < R_SEGS; j++) {
+          const a = i * (R_SEGS + 1) + j;
+          const b = a + 1;
+          const c = (i + 1) * (R_SEGS + 1) + j;
+          const d = c + 1;
+          // Outward CCW winding
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geom.setIndex(indices);
+      geom.computeVertexNormals();
+      return geom;
+    }
+
+    const sharedTorsoGeom = buildTorsoGeometry();
+
+    // Subtle crooked offsets matching her voice note:
+    // "عوج غير شوية ماشي بزاف... مديكاليين غير شوية" (~2.5° to 3.6° subtle tilts)
+    const HORIZ_BANDS = [
+      { id: "bust",    t0: 0.65, slopeCos: +0.026, shift: +0.008, wave: +0.004, degMax: +3.3 },
+      { id: "waist",   t0: 0.44, slopeCos: -0.023, shift: -0.009, wave: -0.004, degMax: -2.9 },
+      { id: "highhip", t0: 0.28, slopeCos: +0.027, shift: +0.007, wave: +0.003, degMax: +3.5 },
+      { id: "hip",     t0: 0.14, slopeCos: -0.019, shift: -0.006, wave: +0.002, degMax: -2.4 }
+    ];
+
+    class MannequinRig {
+      constructor() {
+        this.root = new THREE.Group();
+
+        // 1) Woven Linen Torso
+        const linenMat = new THREE.MeshStandardMaterial({
+          map: linenTex.map,
+          bumpMap: linenTex.bumpMap,
+          bumpScale: 0.008,
+          roughness: 0.88,
+          metalness: 0.02
+        });
+        this.torsoMesh = new THREE.Mesh(sharedTorsoGeom, linenMat);
+        this.torsoMesh.castShadow = true;
+        this.torsoMesh.receiveShadow = true;
+        this.root.add(this.torsoMesh);
+
+        // Bottom & Top Caps
+        const capMat = new THREE.MeshStandardMaterial({ color: 0x332b24, roughness: 0.85 });
+        const botCap = new THREE.Mesh(new THREE.CircleGeometry(0.45, 48), capMat);
+        botCap.rotation.x = Math.PI / 2;
+        botCap.scale.set(1.0, 0.65, 1.0);
+        botCap.position.set(0, -0.44 * TORSO_H + 0.002, -0.02);
+        this.root.add(botCap);
+
+        // 2) Turned Wooden Finial + Neck Collar
+        const neckTopY = (1.0 - 0.44) * TORSO_H;
+        const collarMat = new THREE.MeshStandardMaterial({ color: 0x4b3322, roughness: 0.6 });
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.186, 0.188, 0.055, 40), collarMat);
+        collar.position.set(0, neckTopY + 0.015, -0.01);
+        this.root.add(collar);
+
+        const finialPts = [
+          new THREE.Vector2(0.00, 0.00),
+          new THREE.Vector2(0.16, 0.00),
+          new THREE.Vector2(0.165, 0.03),
+          new THREE.Vector2(0.09, 0.06),
+          new THREE.Vector2(0.065, 0.14),
+          new THREE.Vector2(0.115, 0.24),
+          new THREE.Vector2(0.125, 0.30),
+          new THREE.Vector2(0.085, 0.37),
+          new THREE.Vector2(0.028, 0.42),
+          new THREE.Vector2(0.00, 0.44)
+        ];
+        const finialGeom = new THREE.LatheGeometry(finialPts, 40);
+        const woodMat = new THREE.MeshStandardMaterial({
+          map: woodTex,
+          roughness: 0.38,
+          metalness: 0.06
+        });
+        const finial = new THREE.Mesh(finialGeom, woodMat);
+        finial.position.set(0, neckTopY + 0.04, -0.01);
+        finial.castShadow = true;
+        this.root.add(finial);
+
+        // 3) Brushed Steel Stand & Base
+        const steelMat = new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          roughness: 0.28,
+          metalness: 0.85
+        });
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.35, 24), steelMat);
+        pole.position.set(0, -0.44 * TORSO_H - 0.66, -0.01);
+        pole.castShadow = true;
+        this.root.add(pole);
+
+        const poleCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.09, 24), collarMat);
+        poleCollar.position.set(0, -0.44 * TORSO_H - 0.02, -0.01);
+        this.root.add(poleCollar);
+
+        const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.49, 0.045, 48), steelMat);
+        baseDisc.position.set(0, -0.44 * TORSO_H - 1.33, -0.01);
+        baseDisc.receiveShadow = true;
+        this.root.add(baseDisc);
+
+        // Subtle armhole side-plate stitch rings (adds huge realism to dress form!)
+        const armMat = new THREE.MeshStandardMaterial({ color: 0xcbb697, roughness: 0.9 });
+        [-1, 1].forEach((side) => {
+          const armRing = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.011, 12, 36), armMat);
+          armRing.position.set(side * 0.495, (0.76 - 0.44) * TORSO_H, 0.015);
+          armRing.rotation.y = Math.PI / 2;
+          armRing.scale.set(0.86, 1.24, 0.55);
+          this.root.add(armRing);
+        });
+
+        // 4) Red Draping Tapes (4 Horizontal Bands)
+        this.tapeMaterials = HORIZ_BANDS.map(() => new THREE.MeshStandardMaterial({
+          color: 0xd92626,
+          roughness: 0.42,
+          metalness: 0.04,
+          transparent: true,
+          opacity: 1
+        }));
+        this.horizTapes = HORIZ_BANDS.map((_, idx) =>
+          createRibbonMesh(128, this.tapeMaterials[idx], true)
+        );
+        this.horizTapes.forEach((m) => this.root.add(m));
+
+        // 5) Annotated Reference Extras (Vertical Side Seam, Neck Slope Tape, Front Princess Lines)
+        this.vertMat = new THREE.MeshStandardMaterial({
+          color: 0xd92626,
+          roughness: 0.42,
+          transparent: true,
+          opacity: 0
+        });
+        this.sideSeamTape = createRibbonMesh(72, this.vertMat, false);
+        updateRibbonCurve(this.sideSeamTape, (u) => {
+          const t = lerp(0.05, 0.88, u);
+          // Matches slight shoulder offset at top like her annotated photo
+          const topJog = smoothstep(0.72, 0.86, t) * (-0.11);
+          return { t, theta: 1.5 * Math.PI + topJog };
+        }, 0.010, 0.008, 0.006);
+        this.root.add(this.sideSeamTape);
+
+        this.neckTapeMat = new THREE.MeshStandardMaterial({
+          color: 0xd92626,
+          roughness: 0.42,
+          transparent: true,
+          opacity: 0
+        });
+        this.neckTape = createRibbonMesh(96, this.neckTapeMat, true);
+        updateRibbonCurve(this.neckTape, (u) => {
+          const theta = u * Math.PI * 2;
+          // Angled shoulder/collar tape seen in her photo
+          const t = 0.895 - 0.025 * Math.cos(theta);
+          return { t, theta };
+        }, 0.010, 0.008, 0.006);
+        this.root.add(this.neckTape);
+
+        this.frontMat = new THREE.MeshStandardMaterial({
+          color: 0xd92626,
+          roughness: 0.45,
+          transparent: true,
+          opacity: 0
+        });
+        this.frontLines = [0, 0.36, -0.36].map((thOffset) => {
+          const m = createRibbonMesh(64, this.frontMat, false);
+          updateRibbonCurve(m, (u) => ({
+            t: lerp(0.04, 0.89, u),
+            theta: thOffset * (1 - 0.35 * smoothstep(0.68, 0.89, lerp(0.04, 0.89, u)))
+          }), 0.0085, 0.007, 0.0055);
+          this.root.add(m);
+          return m;
+        });
+
+        // 6) 4 Dressmaker Push-Pins on Side Seam (الدبوس 1..4)
+        this.pinGroup = new THREE.Group();
+        this.pinAnchors = [
+          { id: "pin1", t: 0.85, theta: 1.5 * Math.PI - 0.09, ar: "الدبوس الأول",  en: "PIN 1 · SHOULDER" },
+          { id: "pin2", t: 0.74, theta: 1.5 * Math.PI - 0.02, ar: "الدبوس الثاني", en: "PIN 2 · UPPER SIDE" },
+          { id: "pin3", t: 0.44, theta: 1.5 * Math.PI,        ar: "الدبوس الثالث", en: "PIN 3 · WAIST (±1 سم)" },
+          { id: "pin4", t: 0.14, theta: 1.5 * Math.PI,        ar: "الدبوس الرابع", en: "PIN 4 · HIP" }
+        ];
+        this.pinMatHead = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.3, transparent: true, opacity: 0 });
+        this.pinMatShaft = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.2, metalness: 0.9, transparent: true, opacity: 0 });
+        this.pinObjects = this.pinAnchors.map((pa) => {
+          const g = new THREE.Group();
+          const p = evalMannequin(pa.t, pa.theta);
+          const n = evalNormal(pa.t, pa.theta);
+          g.position.copy(p).addScaledVector(n, 0.01);
+          g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.002, 0.09, 12), this.pinMatShaft);
+          shaft.position.y = 0.035;
+          const head = new THREE.Mesh(new THREE.SphereGeometry(0.022, 20, 20), this.pinMatHead);
+          head.position.y = 0.085;
+          g.add(shaft, head);
+          this.pinGroup.add(g);
+          return { group: g, localPos: p.clone().addScaledVector(n, 0.035), normal: n.clone(), meta: pa };
+        });
+        this.root.add(this.pinGroup);
+
+        // 7) 90° Right-Angle Square Markers on Side Seam (Bust, Waist, High-Hip, Hip)
+        this.squareMat = new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0, side: THREE.DoubleSide });
+        this.squareMeshes = HORIZ_BANDS.map((band) => {
+          const g = new THREE.Group();
+          const barA = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.055, 0.006), this.squareMat);
+          barA.position.set(0, 0.027, 0.052);
+          const barB = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.055), this.squareMat);
+          barB.position.set(0, 0.052, 0.027);
+          g.add(barA, barB);
+
+          const p = evalMannequin(band.t0, 1.5 * Math.PI);
+          const n = evalNormal(band.t0, 1.5 * Math.PI);
+          g.position.copy(p).addScaledVector(n, 0.014);
+          this.root.add(g);
+          return g;
+        });
+
+        // 8) Translucent Horizontal Level Reference Discs ("Water Level / Laser Planes")
+        this.planeMat = new THREE.MeshBasicMaterial({
+          color: 0x1d4ed8,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        this.planeEdgeMat = new THREE.LineBasicMaterial({
+          color: 0x1d4ed8,
+          transparent: true,
+          opacity: 0
+        });
+        this.levelPlanes = HORIZ_BANDS.map((band) => {
+          const y = (band.t0 - 0.44) * TORSO_H;
+          const grp = new THREE.Group();
+          grp.position.set(0, y, 0);
+
+          const ringGeom = new THREE.RingGeometry(0.32, 0.84, 72);
+          ringGeom.rotateX(-Math.PI / 2);
+          const disc = new THREE.Mesh(ringGeom, this.planeMat);
+          grp.add(disc);
+
+          const edgePts = [];
+          for (let k = 0; k <= 72; k++) {
+            const a = (k / 72) * Math.PI * 2;
+            edgePts.push(new THREE.Vector3(Math.cos(a) * 0.84, 0, Math.sin(a) * 0.84));
+          }
+          const edgeGeom = new THREE.BufferGeometry().setFromPoints(edgePts);
+          const edge = new THREE.Line(edgeGeom, this.planeEdgeMat);
+          grp.add(edge);
+
+          this.root.add(grp);
+          return grp;
+        });
+
+        // Single Sweeping Scanner Plane (for Segment 1 & Segment 5)
+        this.sweepMat = new THREE.MeshBasicMaterial({
+          color: 0x1d4ed8,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        this.sweepEdgeMat = new THREE.LineBasicMaterial({
+          color: 0x1d4ed8,
+          transparent: true,
+          opacity: 0
+        });
+        const sweepGroup = new THREE.Group();
+        const sDiscGeom = new THREE.CircleGeometry(0.92, 72);
+        sDiscGeom.rotateX(-Math.PI / 2);
+        sweepGroup.add(new THREE.Mesh(sDiscGeom, this.sweepMat));
+        const sPts = [];
+        for (let k = 0; k <= 72; k++) {
+          const a = (k / 72) * Math.PI * 2;
+          sPts.push(new THREE.Vector3(Math.cos(a) * 0.92, 0, Math.sin(a) * 0.92));
+        }
+        sweepGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(sPts), this.sweepEdgeMat));
+        this.sweepPlane = sweepGroup;
+        this.root.add(this.sweepPlane);
+
+        // Initialize ribbons level
+        this.updateTapes(0, 1);
+      }
+
+      // crookPerBand: array of 4 floats or single scalar [0..1]
+      updateTapes(crookInput, opacity = 1) {
+        const crookArr = Array.isArray(crookInput)
+          ? crookInput
+          : [crookInput, crookInput, crookInput, crookInput];
+
+        for (let idx = 0; idx < HORIZ_BANDS.length; idx++) {
+          const band = HORIZ_BANDS[idx];
+          const k = crookArr[idx];
+          this.tapeMaterials[idx].opacity = opacity;
+          this.horizTapes[idx].visible = opacity > 0.01;
+
+          updateRibbonCurve(
+            this.horizTapes[idx],
+            (u) => {
+              const theta = u * Math.PI * 2;
+              const dt = k * (
+                band.slopeCos * Math.cos(theta) +
+                band.shift +
+                band.wave * Math.sin(2 * theta)
+              );
+              return { t: clamp(band.t0 + dt, 0.04, 0.92), theta };
+            },
+            0.0125,
+            0.0085,
+            0.006
+          );
+        }
+      }
+    }
+
+    /* =========================================================================
+       6. THREE.JS SCENE SETUP (TRANSPARENT DRAFTING OVERLAY)
+       ========================================================================= */
+    const canvas = document.getElementById("webgl-stage");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x000000, 0);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 50);
+
+    // Studio Atelier Lighting (Soft, clear contour shaping without glare)
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xd8cbb8, 0.88);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff9f0, 0.92);
+    keyLight.position.set(-4.5, 4.8, 3.8);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 16;
+    keyLight.shadow.camera.left = -3.5;
+    keyLight.shadow.camera.right = 3.5;
+    keyLight.shadow.camera.top = 3.5;
+    keyLight.shadow.camera.bottom = -3.5;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xeef4ff, 0.45);
+    fillLight.position.set(4.5, 2.2, -3.5);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.35);
+    rimLight.position.set(2.5, 3.5, 4.5);
+    scene.add(rimLight);
+
+    // Shadow-catching floor disc beneath stands
+    const shadowFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 10),
+      new THREE.ShadowMaterial({ opacity: 0.12 })
+    );
+    shadowFloor.rotation.x = -Math.PI / 2;
+    shadowFloor.position.y = -0.44 * TORSO_H - 1.352;
+    shadowFloor.receiveShadow = true;
+    scene.add(shadowFloor);
+
+    // Two 3D Mannequin Rigs: Main (Right/Center) + Compare (Left in Seg 6-7)
+    const rigMain = new MannequinRig();
+    const rigCompare = new MannequinRig();
+    rigCompare.root.visible = false;
+    scene.add(rigMain.root);
+    scene.add(rigCompare.root);
+
+    function handleResize() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", handleResize);
+    handleResize();
+
+    /* =========================================================================
+       7. 3D-TO-2D CALLOUT PROJECTION LAYER
+       ========================================================================= */
+    const calloutLayer = document.getElementById("callout-layer");
+    const calloutSvg = document.getElementById("callout-svg");
+
+    function createBadgeEl(id, arText, enText, styleClass = "", alignRight = false) {
+      const el = document.createElement("div");
+      el.className = `pin-callout ${styleClass} ${alignRight ? "is-right" : ""}`;
+      el.id = `badge-${id}`;
+      el.innerHTML = `<span class="ar">${arText}</span><span class="en">${enText}</span>`;
+      calloutLayer.appendChild(el);
+      return el;
+    }
+
+    const badgePin1 = createBadgeEl("pin1", "الدبوس الأول", "PIN 1 · SHOULDER");
+    const badgePin2 = createBadgeEl("pin2", "الدبوس الثاني", "PIN 2 · UPPER SIDE");
+    const badgePin3 = createBadgeEl("pin3", "الدبوس الثالث", "PIN 3 · WAIST");
+    const badgePin4 = createBadgeEl("pin4", "الدبوس الرابع", "PIN 4 · HIP");
+    const badgePlus1 = createBadgeEl("p1cm", "+1 سم", "FRONT +1 cm", "is-blue", true);
+    const badgeMinus1 = createBadgeEl("m1cm", "-1 سم", "BACK -1 cm", "is-blue", false);
+    const badgeDrift = createBadgeEl("drift", "مديكالي +1.2 سم", "TILT +3.3°", "is-red", true);
+    const badgeLevel = createBadgeEl("level", "مسڨمين 0.0°", "LEVEL ⊥ 90°", "is-emerald", true);
+
+    const _projV = new THREE.Vector3();
+    function projectWorldToStage(worldVec) {
+      const rect = canvas.getBoundingClientRect();
+      _projV.copy(worldVec).project(camera);
+      return {
+        x: (_projV.x * 0.5 + 0.5) * rect.width,
+        y: (-_projV.y * 0.5 + 0.5) * rect.height,
+        nx: (_projV.x * 0.5 + 0.5) * 1920,
+        ny: (-_projV.y * 0.5 + 0.5) * 1080
+      };
+    }
+
+    function placeBadgeWithLeader(svgBuf, badge, anchorWorld, offsetX, offsetY, opacity, lineColor = "#0f172a") {
+      if (opacity <= 0.02) {
+        badge.style.opacity = "0";
+        return;
+      }
+      const p = projectWorldToStage(anchorWorld);
+      const bx = p.x + offsetX;
+      const by = p.y + offsetY;
+      badge.style.opacity = opacity.toFixed(3);
+      const isRight = badge.classList.contains("is-right");
+      badge.style.transform = `translate3d(${bx}px, ${by}px, 0) translate(${isRight ? "0%" : "-100%"}, -50%)`;
+
+      const rect = canvas.getBoundingClientRect();
+      const sx = (bx / Math.max(1, rect.width)) * 1920;
+      const sy = (by / Math.max(1, rect.height)) * 1080;
+      svgBuf.push(`<line x1="${p.nx.toFixed(1)}" y1="${p.ny.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${sy.toFixed(1)}" stroke="${lineColor}" stroke-width="2.6" stroke-opacity="${(opacity * 0.85).toFixed(2)}" />`);
+      svgBuf.push(`<circle cx="${p.nx.toFixed(1)}" cy="${p.ny.toFixed(1)}" r="5.5" fill="${lineColor}" fill-opacity="${opacity.toFixed(2)}" />`);
+    }
+
+    /* =========================================================================
+       8. NARRATIVE SEGMENT CONTENT & SMOOTH DOM TRANSITION ENGINE
+       ========================================================================= */
+    const DURATION = 75.0;
+
+    const SEGMENTS = [
+      {
+        start: 0.0, end: 9.5,
+        pill: "01 · 3D ANATOMICAL REFERENCE",
+        pillClass: "",
+        arChip: "توازن الخطوط الأفقية · المانكان ٣D",
+        title: "Horizontal Balance Planes on the 3D Dress Form",
+        cardAccent: "accent-blue",
+        kicker: "SEED · 3D VOLUME GEOMETRY",
+        heading: "Why Horizontal Tapes Matter",
+        body: "Before draping fabric, red tapes mark true horizontal circumferences perpendicular to gravity around the curved 3D torso.",
+        arQuote: "الخطوط الأفقية تحدد توازن المانكان من الأمام، الجانب، والخلف",
+        list: [
+          { text: "Bust Plane · خط الصدر", tag: "t = 0.65", cls: "badge-kept" },
+          { text: "Waist Plane · خط الخصر", tag: "t = 0.44", cls: "badge-kept" },
+          { text: "Hip Plane · خط الحوض", tag: "t = 0.14", cls: "badge-kept" }
+        ],
+        intuition: "Imagine calm water rising around the dress form: every ring marks a perfectly flat level across front, sides, and back.",
+        equation: "Level Plane: y(θ) = y₀   ∀ θ ∈ [0°, 360°]"
+      },
+      {
+        start: 9.5, end: 21.0,
+        pill: "02 · SIDE PROFILE (CÔTÉ LATÉRAL)",
+        pillClass: "is-blue",
+        arChip: "الجانب · وضع الدبابيس ١–٤ و ±١ سم",
+        title: "Side Profile View: The 4 Pins & ±1 cm Balance Check",
+        cardAccent: "accent-blue",
+        kicker: "REFERENCE MODEL · ANNOTATED SIDE SEAM",
+        heading: "Mapping the Side Seam (Côté Latéral)",
+        body: "Orbiting 90° to the side reveals the vertical side seam, four anchor pins, right-angle intersections, and ±1 cm waist tolerance.",
+        arQuote: "دوك نوريلك الجانب (Côté Latéral) كيفاه داير مع الدبابيس الأربعة",
+        list: [
+          { text: "الدبوس ١ & ٢ · Upper Anchors", tag: "SIDE SEAM", cls: "badge-kept" },
+          { text: "الدبوس ٣ · Waist Intersection", tag: "±1 سم", cls: "badge-kept" },
+          { text: "الدبوس ٤ · Hip Intersection", tag: "⊥ 90.0°", cls: "badge-kept" }
+        ],
+        intuition: "From the side view (côté latéral), a vertical plumb seam must cross every horizontal tape at a clean 90° corner.",
+        equation: "Side Intersection: T_horiz · T_vert = 0  (90.0°)"
+      },
+      {
+        start: 21.0, end: 31.0,
+        pill: "03 · ISOLATING HORIZONTAL LINES",
+        pillClass: "",
+        arChip: "تخلي غير المانكان والخطوط الأفقية فقط",
+        title: "Stripping Annotations to Isolate the Horizontal Lines",
+        cardAccent: "accent-blue",
+        kicker: "CLEAN SPEC · EXACT FILTERING",
+        heading: "Keep Only the Horizontal Lines",
+        body: "Removing the pins, ±1 cm labels, 90° markers, and vertical side seam leaves only the mannequin and horizontal red tapes.",
+        arQuote: "نحي الدبوس والخطوط العمودية، نخلي غير الخطوط الأفقية الحمورة فقط",
+        list: [
+          { text: "Pins & ±1 سم Labels", tag: "REMOVED", cls: "badge-removed" },
+          { text: "Vertical Side-Seam & Squares", tag: "REMOVED", cls: "badge-removed" },
+          { text: "Horizontal Red Lines Only", tag: "ISOLATED ✓", cls: "badge-kept" }
+        ],
+        intuition: "Without vertical crutches or text labels, students must train their eyes to judge horizontal levelness directly on the form.",
+        equation: "Model₁ = Linen Torso ∪ { Bust, Waist, High-Hip, Hip }"
+      },
+      {
+        start: 31.0, end: 44.5,
+        pill: "04 · COMMON ERROR MODEL",
+        pillClass: "is-error",
+        arChip: "خطوط عوج / مديكاليين غير شوية",
+        title: "Error-Friendly View: Subtle Crooked Alignment (~3° Tilt)",
+        cardAccent: "accent-red",
+        kicker: "ERROR VISUALIZATION · SUBTLE MISALIGNMENT",
+        heading: "Subtly Crooked Tapes (عوج غير شوية)",
+        body: "Tapes are tilted just 2.5°–3.5°—not wildly slanted, just slightly off-level as happens when taping quickly by eye.",
+        arQuote: "ماهمش راكبين مليح، راكبين عوج غير شوية، مديكاليين غير شوية",
+        list: [
+          { text: "Bust Line Tilt · خط الصدر", tag: "+3.3° (+1.1 cm)", cls: "badge-error" },
+          { text: "Waist Line Tilt · خط الخصر", tag: "-2.9° (-1.1 cm)", cls: "badge-error" },
+          { text: "High-Hip Tilt · خط الحوض العلوي", tag: "+3.5° (+1.2 cm)", cls: "badge-error" }
+        ],
+        intuition: "Even a subtle 3° tilt pinches one side and widens the other—breaking symmetry across front, side, and back.",
+        equation: "Skewed Plane: y(θ) = y₀ + r·tan(α)·cos(θ)  ⇒  Δh > ±1.0 cm"
+      },
+      {
+        start: 44.5, end: 55.5,
+        pill: "05 · VISUAL CORRECTION MORPH",
+        pillClass: "is-success",
+        arChip: "تصحيح الخطوط إلى مسڨمين ومتساويين",
+        title: "Correction Sweep: Locking Every Ring to True Level (0.0°)",
+        cardAccent: "accent-emerald",
+        kicker: "CORRECTION · LEVEL VERIFICATION",
+        heading: "Morphing Crooked → Straight (مسڨمين)",
+        body: "A horizontal reference sweep brings each tilted tape onto a flat plane, restoring equal vertical spacing and 90° balance.",
+        arQuote: "الخطوط الأفقية ترجع مسڨمة ومتساوية في نفس المستوى",
+        list: [
+          { text: "Bust & Waist Planes", tag: "0.0° LOCKED ✓", cls: "badge-ok" },
+          { text: "Front-to-Back Height Drift", tag: "Δh = 0.0 cm ✓", cls: "badge-ok" },
+          { text: "Implicit Side Seam Angle", tag: "90.0° ✓", cls: "badge-ok" }
+        ],
+        intuition: "When every tape sits flat on its level plane, the gap between bust, waist, and hip stays harmonious all around.",
+        equation: "α → 0.0°  ⇒  Δh = 0.0 cm  &  Parallelism Restored"
+      },
+      {
+        start: 55.5, end: 66.5,
+        pill: "06 · SIDE-BY-SIDE COMPARISON",
+        pillClass: "",
+        arChip: "يكومباريو بين الخطوط · عوج vs مسڨمين",
+        title: "Classroom Comparison: Crooked vs. Level from the Side View",
+        cardAccent: "accent-blue",
+        kicker: "COMPARISON · SIDE BY SIDE",
+        heading: "Side-by-Side Comparison",
+        body: "Both 3D forms stand side by side in the same side profile so students can compare skewed vs. parallel balance immediately.",
+        arQuote: "هاهم الخطوط مسڨمين، وشوفو فالجانب كيفاه الخطوط عوج",
+        list: [],
+        intuition: "Comparing the two forms side by side trains the eye to spot subtle 3° tilts instantly before cutting any pattern.",
+        equation: "Left: Skewed (α ≈ ±3.3°, Δh ≈ 1.2 cm)  vs.  Right: Level (0.0°)"
+      },
+      {
+        start: 66.5, end: 75.0,
+        pill: "07 · 360° FULL-FORM VERIFICATION",
+        pillClass: "is-success",
+        arChip: "التحقق الكامل ٣٦٠° حول المانكان",
+        title: "360° Verification: True Balance Holds from Every Angle",
+        cardAccent: "accent-emerald",
+        kicker: "CONCLUSION · ALL ANGLES",
+        heading: "360° Check",
+        body: "Rotating both mannequins together proves why level tapes remain parallel everywhere—not only from one side.",
+        arQuote: "توازن الخطوط الأفقية يظهر بوضوح من كل الزوايا",
+        list: [],
+        intuition: "A properly taped dress form passes the horizontal test from front, side, and back—ensuring every draped garment hangs true.",
+        equation: "∀ θ ∈ [0°, 360°]:  y_correct(θ) = const  (Balance Guaranteed)"
+      }
+    ];
+
+    const dom = {
+      segPill: document.getElementById("seg-pill"),
+      arChip: document.getElementById("ar-topic-chip"),
+      mainTitle: document.getElementById("main-title"),
+      phaseLabel: document.getElementById("phase-label"),
+      timeDisplay: document.getElementById("time-display"),
+      stepNodes: Array.from(document.querySelectorAll(".step-node")),
+      conceptCard: document.getElementById("concept-card"),
+      cardKicker: document.getElementById("card-kicker"),
+      cardHeading: document.getElementById("card-heading"),
+      cardBody: document.getElementById("card-body"),
+      cardArQuote: document.getElementById("card-ar-quote"),
+      cardList: document.getElementById("card-list"),
+      predictBanner: document.getElementById("predict-banner"),
+      compHeaders: document.getElementById("comparison-headers"),
+      intuitionText: document.getElementById("intuition-text"),
+      implEquation: document.getElementById("impl-equation"),
+      pillTilt: document.getElementById("pill-tilt"),
+      pillDrift: document.getElementById("pill-drift"),
+      pillAngle: document.getElementById("pill-angle"),
+      valTilt: document.getElementById("val-tilt"),
+      valDrift: document.getElementById("val-drift"),
+      valAngle: document.getElementById("val-angle"),
+      gaugeTape: document.getElementById("gauge-tape-line"),
+      gaugeAngle: document.getElementById("gauge-right-angle"),
+      gaugeStatus: document.getElementById("gauge-status-txt"),
+      scrubberBar: document.getElementById("scrubber-bar"),
+      scrubberFill: document.getElementById("scrubber-fill"),
+      playbackChip: document.getElementById("playback-chip")
+    };
+
+    let activeSegIdx = -1;
+    let swapTimer = null;
+
+    function applySegmentUI(idx) {
+      if (idx === activeSegIdx) return;
+      activeSegIdx = idx;
+      const seg = SEGMENTS[idx];
+
+      // Stepper nodes
+      dom.stepNodes.forEach((btn, i) => {
+        btn.classList.toggle("is-active", i === idx);
+        btn.classList.toggle("is-done", i < idx);
+      });
+      dom.phaseLabel.textContent = `SEGMENT ${idx + 1} / ${SEGMENTS.length}`;
+
+      // Show/Hide concept card vs full-stage comparison
+      const isComparison = idx >= 5;
+      dom.conceptCard.classList.toggle("is-hidden", isComparison);
+      dom.compHeaders.classList.toggle("is-visible", isComparison);
+
+      // Update pill & accent styles immediately (transitioned via CSS)
+      dom.segPill.className = `segment-pill ${seg.pillClass}`;
+      dom.conceptCard.className = `concept-card ${seg.cardAccent} ${isComparison ? "is-hidden" : ""}`;
+
+      // Smooth masked transition for text blocks
+      dom.mainTitle.classList.add("is-transitioning");
+      dom.cardKicker.classList.add("text-swap-out");
+      dom.cardHeading.classList.add("text-swap-out");
+      dom.cardBody.classList.add("text-swap-out");
+      dom.cardArQuote.classList.add("text-swap-out");
+      dom.intuitio

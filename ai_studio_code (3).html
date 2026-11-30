@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Mannequin Back View — Circles, Meeting Lines &amp; Flying Misaligned Lines</title>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f5f3ee 68%, #eae6dd 100%);
+      user-select: none;
+    }
+
+    #webgl-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      z-index: 1;
+    }
+
+    #circle-overlay {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    /* Invisible unless hovered at bottom edge */
+    .scrubber-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 18px;
+      z-index: 10;
+      display: flex;
+      align-items: flex-end;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+
+    .scrubber-bar:hover {
+      opacity: 1;
+    }
+
+    .scrubber-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(15, 23, 42, 0.14);
+    }
+
+    .scrubber-fill {
+      height: 100%;
+      width: 0%;
+      background: #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="webgl-stage"></canvas>
+  <svg id="circle-overlay" viewBox="0 0 1920 1080" preserveAspectRatio="none"></svg>
+
+  <div id="scrubber-bar" class="scrubber-bar">
+    <div class="scrubber-track">
+      <div id="scrubber-fill" class="scrubber-fill"></div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    "use strict";
+
+    /* =========================================================================
+       1. MATH & EASING HELPERS
+       ========================================================================= */
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / (e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const easeInOutCubic = (x) => {
+      const t = clamp(x, 0, 1);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+
+    function evalProfile(keys, t) {
+      if (t <= keys[0][0]) return keys[0][1];
+      if (t >= keys[keys.length - 1][0]) return keys[keys.length - 1][1];
+      for (let i = 0; i < keys.length - 1; i++) {
+        const [t0, v0] = keys[i];
+        const [t1, v1] = keys[i + 1];
+        if (t >= t0 && t <= t1) {
+          const p0 = keys[Math.max(0, i - 1)][1];
+          const p3 = keys[Math.min(keys.length - 1, i + 2)][1];
+          const u = (t - t0) / (t1 - t0);
+          const u2 = u * u;
+          const u3 = u2 * u;
+          return 0.5 * (
+            (2 * v0) +
+            (-p0 + v1) * u +
+            (2 * p0 - 5 * v0 + 4 * v1 - p3) * u2 +
+            (-p0 + 3 * v0 - 3 * v1 + p3) * u3
+          );
+        }
+      }
+      return keys[keys.length - 1][1];
+    }
+
+    /* =========================================================================
+       2. ANATOMICAL 3D DRESS FORM SURFACE
+       theta = 0       => Front (+Z)
+       theta = π/2     => Mannequin Left (+X)  -> Screen LEFT in Back View
+       theta = π       => Center Back (-Z)
+       theta = 1.5*π   => Mannequin Right (-X) -> Screen RIGHT in Back View
+       ========================================================================= */
+    const TORSO_H = 2.48;
+
+    const RX_KEYS = [
+      [0.00, 0.36],
+      [0.03, 0.53],
+      [0.14, 0.59],
+      [0.28, 0.52],
+      [0.44, 0.385],
+      [0.56, 0.465],
+      [0.65, 0.54],
+      [0.76, 0.50],
+      [0.84, 0.535],
+      [0.885, 0.32],
+      [0.92, 0.185],
+      [1.00, 0.175]
+    ];
+
+    const RZ_FRONT_KEYS = [
+      [0.00, 0.22],
+      [0.03, 0.33],
+      [0.14, 0.355],
+      [0.28, 0.34],
+      [0.44, 0.265],
+      [0.55, 0.35],
+      [0.65, 0.465],
+      [0.74, 0.365],
+      [0.84, 0.25],
+      [0.92, 0.185],
+      [1.00, 0.175]
+    ];
+
+    const RZ_BACK_KEYS = [
+      [0.00, 0.24],
+      [0.03, 0.375],
+      [0.14, 0.435],
+      [0.28, 0.345],
+      [0.44, 0.265],
+      [0.56, 0.33],
+      [0.67, 0.39],
+      [0.78, 0.345],
+      [0.86, 0.245],
+      [0.92, 0.185],
+      [1.00, 0.175]
+    ];
+
+    const Z_SHIFT_KEYS = [
+      [0.00, -0.02],
+      [0.14, -0.025],
+      [0.44,  0.005],
+      [0.65,  0.025],
+      [0.85,  0.00],
+      [0.92, -0.01],
+      [1.00, -0.01]
+    ];
+
+    function evalMannequin(t, theta, out = new THREE.Vector3()) {
+      const tc = clamp(t, 0, 1);
+      const y = (tc - 0.44) * TORSO_H;
+
+      let rx = evalProfile(RX_KEYS, tc);
+      const rzf = evalProfile(RZ_FRONT_KEYS, tc);
+      const rzb = evalProfile(RZ_BACK_KEYS, tc);
+      const zShift = evalProfile(Z_SHIFT_KEYS, tc);
+
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      const frontBlend = 0.5 + 0.5 * (1.28 * cosT / (1 + 0.28 * Math.abs(cosT)));
+      let rz = lerp(rzb, rzf, frontBlend);
+
+      const bustEnv = Math.exp(-Math.pow((tc - 0.645) / 0.095, 2));
+      const wrapTheta = Math.atan2(sinT, cosT);
+      const twinPeak = Math.exp(-Math.pow((wrapTheta - 0.38) / 0.28, 2)) +
+                       Math.exp(-Math.pow((wrapTheta + 0.38) / 0.28, 2));
+      const sternumDip = Math.exp(-Math.pow(wrapTheta / 0.17, 2));
+      rz += bustEnv * (0.042 * twinPeak - 0.015 * sternumDip);
+
+      const armEnv = Math.exp(-Math.pow((tc - 0.765) / 0.068, 2));
+      rx -= armEnv * 0.016 * Math.pow(Math.abs(sinT), 6);
+
+      const sq = 1.0 + 0.028 * Math.pow(Math.sin(2 * theta), 2) *
+        smoothstep(0.05, 0.2, tc) * (1 - smoothstep(0.84, 0.92, tc));
+
+      out.set(rx * sq * sinT, y, rz * sq * cosT + zShift);
+      return out;
+    }
+
+    const _pU = new THREE.Vector3();
+    const _pD = new THREE.Vector3();
+    const _pL = new THREE.Vector3();
+    const _pR = new THREE.Vector3();
+    const _dT = new THREE.Vector3();
+    const _dTh = new THREE.Vector3();
+
+    function evalNormal(t, theta, out = new THREE.Vector3()) {
+      const epsT = 0.002;
+      const epsTh = 0.005;
+      evalMannequin(clamp(t + epsT, 0, 1), theta, _pU);
+      evalMannequin(clamp(t - epsT, 0, 1), theta, _pD);
+      evalMannequin(t, theta + epsTh, _pR);
+      evalMannequin(t, theta - epsTh, _pL);
+      _dT.subVectors(_pU, _pD);
+      _dTh.subVectors(_pR, _pL);
+      out.crossVectors(_dTh, _dT).normalize();
+      return out;
+    }
+
+    /* =========================================================================
+       3. PROCEDURAL NATURAL LINEN & WOOD TEXTURES
+       ========================================================================= */
+    function createLinenTextures() {
+      const size = 1024;
+      const colCanvas = document.createElement("canvas");
+      colCanvas.width = size;
+      colCanvas.height = size;
+      const ctx = colCanvas.getContext("2d");
+
+      const bumpCanvas = document.createElement("canvas");
+      bumpCanvas.width = size;
+      bumpCanvas.height = size;
+      const bctx = bumpCanvas.getContext("2d");
+
+      ctx.fillStyle = "#E6D6BE";
+      ctx.fillRect(0, 0, size, size);
+
+      bctx.fillStyle = "#808080";
+      bctx.fillRect(0, 0, size, size);
+
+      for (let i = 0; i < size; i += 2) {
+        const v = Math.sin(i * 1.4) * 0.5 + 0.5;
+        ctx.fillStyle = i % 4 === 0 ? "rgba(175, 152, 118, 0.09)" : "rgba(255, 251, 244, 0.08)";
+        ctx.fillRect(i, 0, 1, size);
+        ctx.fillRect(0, i, size, 1);
+
+        const g = Math.round(118 + v * 20);
+        bctx.fillStyle = `rgba(${g}, ${g}, ${g}, 0.32)`;
+        bctx.fillRect(i, 0, 1, size);
+        bctx.fillRect(0, i, size, 1);
+      }
+
+      for (let k = 0; k < 3200; k++) {
+        const x = (Math.sin(k * 91.7) * 0.5 + 0.5) * size;
+        const y = (Math.cos(k * 43.3) * 0.5 + 0.5) * size;
+        ctx.fillStyle = k % 2 === 0 ? "rgba(160, 134, 100, 0.06)" : "rgba(255, 252, 246, 0.07)";
+        ctx.fillRect(x, y, 2 + (k % 4), 1);
+      }
+
+      const map = new THREE.CanvasTexture(colCanvas);
+      map.wrapS = THREE.RepeatWrapping;
+      map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(3, 3);
+
+      const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+      bumpMap.wrapS = THREE.RepeatWrapping;
+      bumpMap.wrapT = THREE.RepeatWrapping;
+      bumpMap.repeat.set(3, 3);
+
+      return { map, bumpMap };
+    }
+
+    function createWoodTexture() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#8B5833";
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 2) {
+        const g = Math.sin(y * 0.2) * 12 + Math.sin(y * 0.6) * 5;
+        ctx.fillStyle = `rgba(${104 + g}, ${64 + g * 0.6}, ${34 + g * 0.3}, 0.35)`;
+        ctx.fillRect(0, y, 256, 2);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    /* =========================================================================
+       4. SURFACE-HUGGING 3D TAPE RIBBON GEOMETRY
+       ========================================================================= */
+    function createRibbonMesh(numSamples, material, closed = false) {
+      const ringCount = numSamples + 1;
+      const pos = new Float32Array(ringCount * 4 * 3);
+      const indices = [];
+
+      for (let i = 0; i < numSamples; i++) {
+        const a0 = i * 4;
+        const b0 = (i + 1) * 4;
+        indices.push(a0 + 1, a0 + 2, b0 + 1, a0 + 2, b0 + 2, b0 + 1);
+        indices.push(a0 + 2, a0 + 3, b0 + 2, a0 + 3, b0 + 3, b0 + 2);
+        indices.push(a0 + 3, a0 + 0, b0 + 3, a0 + 0, b0 + 0, b0 + 3);
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geom.setIndex(indices);
+      const mesh = new THREE.Mesh(geom, material);
+      mesh.userData.numSamples = numSamples;
+      mesh.userData.closed = closed;
+      mesh.userData.pts = Array.from({ length: ringCount }, () => new THREE.Vector3());
+      mesh.userData.norms = Array.from({ length: ringCount }, () => new THREE.Vector3());
+      return mesh;
+    }
+
+    const _tan = new THREE.Vector3();
+    const _bin = new THREE.Vector3();
+
+    function updateRibbonCurve(mesh, sampleFn, halfWidth = 0.0125, thickness = 0.0085, lift = 0.0055) {
+      const nSeg = mesh.userData.numSamples;
+      const closed = mesh.userData.closed;
+      const pts = mesh.userData.pts;
+      const norms = mesh.userData.norms;
+
+      for (let i = 0; i <= nSeg; i++) {
+        const u = i / nSeg;
+        const { t, theta } = sampleFn(u);
+        evalMannequin(t, theta, pts[i]);
+        evalNormal(t, theta, norms[i]);
+        pts[i].addScaledVector(norms[i], lift);
+      }
+
+      const posAttr = mesh.geometry.attributes.position;
+      const arr = posAttr.array;
+
+      for (let i = 0; i <= nSeg; i++) {
+        const iPrev = i === 0 ? (closed ? nSeg - 1 : 0) : i - 1;
+        const iNext = i === nSeg ? (closed ? 1 : nSeg) : i + 1;
+        _tan.subVectors(pts[iNext], pts[iPrev]).normalize();
+        const n = norms[i];
+        _bin.crossVectors(n, _tan).normalize();
+
+        const c = pts[i];
+        const base = i * 12;
+
+        arr[base + 0] = c.x - _bin.x * halfWidth;
+        arr[base + 1] = c.y - _bin.y * halfWidth;
+        arr[base + 2] = c.z - _bin.z * halfWidth;
+
+        arr[base + 3] = c.x + _bin.x * halfWidth;
+        arr[base + 4] = c.y + _bin.y * halfWidth;
+        arr[base + 5] = c.z + _bin.z * halfWidth;
+
+        arr[base + 6] = arr[base + 3] + n.x * thickness;
+        arr[base + 7] = arr[base + 4] + n.y * thickness;
+        arr[base + 8] = arr[base + 5] + n.z * thickness;
+
+        arr[base + 9]  = arr[base + 0] + n.x * thickness;
+        arr[base + 10] = arr[base + 1] + n.y * thickness;
+        arr[base + 11] = arr[base + 2] + n.z * thickness;
+      }
+
+      posAttr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+
+    /* =========================================================================
+       5. BACK-VIEW MANNEQUIN RIG
+       - Center-Back Vertical Red Line (theta = π)
+       - Curved Right-Back Princess Line (matching her image)
+       - Neck Collar Red Curve
+       - 4 Split Horizontal Back Bands (Left Half + Right Half meeting at theta = π!)
+         so when disconnected ("ماهومش متلاقيين / طايرين"), they lift/droop
+         separately and fail to meet at the middle vertical line!
+       - Red || Equality Ticks & 4 Circle Anchors (① ② ③ ④)
+       ========================================================================= */
+    const linenTex = createLinenTextures();
+    const woodTex = createWoodTexture();
+
+    function buildTorsoGeometry() {
+      const T_SEGS = 100;
+      const R_SEGS = 100;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      const p = new THREE.Vector3();
+      for (let i = 0; i <= T_SEGS; i++) {
+        const t = i / T_SEGS;
+        for (let j = 0; j <= R_SEGS; j++) {
+          const theta = (j / R_SEGS) * Math.PI * 2;
+          evalMannequin(t, theta, p);
+          positions.push(p.x, p.y, p.z);
+          uvs.push(j / R_SEGS, t * 1.4);
+        }
+      }
+
+      for (let i = 0; i < T_SEGS; i++) {
+        for (let j = 0; j < R_SEGS; j++) {
+          const a = i * (R_SEGS + 1) + j;
+          const b = a + 1;
+          const c = (i + 1) * (R_SEGS + 1) + j;
+          const d = c + 1;
+          indices.push(a, b, c, b, d, c);
+        }
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geom.setIndex(indices);
+      geom.computeVertexNormals();
+      return geom;
+    }
+
+    const sharedTorsoGeom = buildTorsoGeometry();
+
+    // Princess line theta offset along the right side of the back (theta > π => -X => screen RIGHT)
+    function princessThetaAt(t) {
+      const curve = [
+        [0.00, 0.34],
+        [0.14, 0.35],
+        [0.28, 0.30],
+        [0.44, 0.24], // Curves cleanly inward at waist just like her photo
+        [0.65, 0.35],
+        [0.86, 0.44]
+      ];
+      return Math.PI + evalProfile(curve, clamp(t, 0, 0.86));
+    }
+
+    // 4 Horizontal Back Bands matching her photo:
+    // Upper Back (0.64), Waist (0.44), High-Hip (0.28), Hip (0.13)
+    // Left & Right halves deflect asymmetrically at the center-back vertical line ("طايرين / ماهومش متلاقيين")
+    const BACK_BANDS = [
+      { id: "upper",   t0: 0.64, leftTip: +0.038, leftSlope: +0.012, rightTip: -0.028, rightSlope: -0.010 },
+      { id: "waist",   t0: 0.44, leftTip: -0.028, leftSlope: -0.008, rightTip: +0.040, rightSlope: +0.014 },
+      { id: "highhip", t0: 0.28, leftTip: +0.036, leftSlope: +0.010, rightTip: -0.024, rightSlope: -0.009 },
+      { id: "hip",     t0: 0.13, leftTip: -0.025, leftSlope: -0.008, rightTip: +0.035, rightSlope: +0.012 }
+    ];
+
+    class BackMannequinRig {
+      constructor() {
+        this.root = new THREE.Group();
+
+        // 1) Woven Linen Torso
+        const linenMat = new THREE.MeshStandardMaterial({
+          map: linenTex.map,
+          bumpMap: linenTex.bumpMap,
+          bumpScale: 0.006,
+          roughness: 0.86,
+          metalness: 0.02
+        });
+        this.torsoMesh = new THREE.Mesh(sharedTorsoGeom, linenMat);
+        this.torsoMesh.castShadow = true;
+        this.torsoMesh.receiveShadow = true;
+        this.root.add(this.torsoMesh);
+
+        // Bottom Cap
+        const capMat = new THREE.MeshStandardMaterial({ color: 0x3b3129, roughness: 0.85 });
+        const botCap = new THREE.Mesh(new THREE.CircleGeometry(0.36, 48), capMat);
+        botCap.rotation.x = Math.PI / 2;
+        botCap.scale.set(1.0, 0.65, 1.0);
+        botCap.position.set(0, -0.44 * TORSO_H + 0.002, -0.02);
+        this.root.add(botCap);
+
+        // 2) Turned Wooden Finial + Neck Collar
+        const neckTopY = (1.0 - 0.44) * TORSO_H;
+        const collarMat = new THREE.MeshStandardMaterial({ color: 0x4b3322, roughness: 0.55 });
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.184, 0.186, 0.055, 40), collarMat);
+        collar.position.set(0, neckTopY + 0.015, -0.01);
+        this.root.add(collar);
+
+        const finialPts = [
+          new THREE.Vector2(0.00, 0.00),
+          new THREE.Vector2(0.155, 0.00),
+          new THREE.Vector2(0.16, 0.03),
+          new THREE.Vector2(0.088, 0.06),
+          new THREE.Vector2(0.064, 0.14),
+          new THREE.Vector2(0.115, 0.24),
+          new THREE.Vector2(0.125, 0.30),
+          new THREE.Vector2(0.085, 0.37),
+          new THREE.Vector2(0.028, 0.42),
+          new THREE.Vector2(0.00, 0.44)
+        ];
+        const woodMat = new THREE.MeshStandardMaterial({
+          map: woodTex,
+          roughness: 0.36,
+          metalness: 0.05
+        });
+        const finial = new THREE.Mesh(new THREE.LatheGeometry(finialPts, 44), woodMat);
+        finial.position.set(0, neckTopY + 0.04, -0.01);
+        finial.castShadow = true;
+        this.root.add(finial);
+
+        // 3) Brushed Steel Stand & Base
+        const steelMat = new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          roughness: 0.26,
+          metalness: 0.85
+        });
+        const poleH = 0.88;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.030, poleH, 24), steelMat);
+        pole.position.set(0, -0.44 * TORSO_H - poleH * 0.5, -0.01);
+        pole.castShadow = true;
+        this.root.add(pole);
+
+        const poleCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.078, 0.085, 24), collarMat);
+        poleCollar.position.set(0, -0.44 * TORSO_H - 0.02, -0.01);
+        this.root.add(poleCollar);
+
+        const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.045, 48), steelMat);
+        baseDisc.position.set(0, -0.44 * TORSO_H - poleH - 0.015, -0.01);
+        baseDisc.receiveShadow = true;
+        baseDisc.castShadow = true;
+        this.root.add(baseDisc);
+
+        // 4) Structural Red Lines matching her Back Photo
+        this.structMat = new THREE.MeshStandardMaterial({
+          color: 0xcc1818,
+          roughness: 0.40,
+          transparent: true,
+          opacity: 1
+        });
+
+        // Straight Center-Back Vertical Line (theta = π)
+        this.centerVert = createRibbonMesh(76, this.structMat, false);
+        updateRibbonCurve(this.centerVert, (u) => ({
+          t: lerp(0.015, 0.905, u),
+          theta: Math.PI
+        }), 0.010, 0.008, 0.006);
+        this.root.add(this.centerVert);
+
+        // Curved Right-Back Princess Line (from shoulder blade down through waist to hip)
+        this.princessLine = createRibbonMesh(76, this.structMat, false);
+        updateRibbonCurve(this.princessLine, (u) => {
+          const t = lerp(0.015, 0.86, u);
+          return { t, theta: princessThetaAt(t) };
+        }, 0.0095, 0.0075, 0.0055);
+        this.root.add(this.princessLine);
+
+        // Neck Collar Red Line
+        this.neckLine = createRibbonMesh(64, this.structMat, true);
+        updateRibbonCurve(this.neckLine, (u) => ({
+          t: 0.908,
+          theta: u * Math.PI * 2
+        }), 0.010, 0.008, 0.0055);
+        this.root.add(this.neckLine);
+
+        // 5) Split Horizontal Back Bands (Left Half + Right Half meeting at theta = π!)
+        this.tapeMat = new THREE.MeshStandardMaterial({
+          color: 0xdc2626,
+          roughness: 0.38,
+          transparent: true,
+          opacity: 1
+        });
+
+        this.bandPairs = BACK_BANDS.map(() => ({
+          left: createRibbonMesh(72, this.tapeMat, false),
+          right: createRibbonMesh(72, this.tapeMat, false)
+        }));
+        this.bandPairs.forEach((bp) => {
+          this.root.add(bp.left, bp.right);
+        });
+
+        // 6) Red || Equality Tick Marks (between center back and right princess line)
+        this.eqMat = new THREE.MeshStandardMaterial({
+          color: 0xdc2626,
+          roughness: 0.38,
+          transparent: true,
+          opacity: 0
+        });
+        this.eqMarks = [];
+        [0.64, 0.44, 0.13].forEach((tBand) => {
+          const midTheta = Math.PI + (princessThetaAt(tBand) - Math.PI) * 0.56;
+          [-0.045, +0.045].forEach((dTh) => {
+            const bar = createRibbonMesh(10, this.eqMat, false);
+            updateRibbonCurve(bar, (u) => ({
+              t: tBand + (u - 0.5) * 0.046,
+              theta: midTheta + dTh
+            }), 0.0075, 0.009, 0.007);
+            this.root.add(bar);
+            this.eqMarks.push(bar);
+          });
+        });
+
+        // 7) 4 Circle Anchor Points in Local 3D Space (matching her ① ② ③ ④ positions!)
+        this.circleAnchors = [
+          { num: "1", pos: evalMannequin(0.89, Math.PI + 0.52).add(new THREE.Vector3(-0.08, 0.10, -0.04)) }, // ① above right shoulder
+          { num: "2", pos: evalMannequin(0.385, Math.PI + 0.13).add(new THREE.Vector3(0, 0, -0.05)) },        // ② under waist right of center
+          { num: "3", pos: evalMannequin(0.135, princessThetaAt(0.135) + 0.22).add(new THREE.Vector3(-0.03, 0, -0.04)) }, // ③ right of hip
+          { num: "4", pos: evalMannequin(0.035, princessThetaAt(0.035) + 0.22).add(new THREE.Vector3(-0.03, 0, -0.04)) }  // ④ below ③
+        ];
+
+        this.updateHorizontalBands(0, 1);
+      }
+
+      // disconnectAmount in [0..1]: 0 = meeting cleanly at theta=π; 1 = disconnected/flying apart!
+      updateHorizontalBands(disconnectInput, opacity = 1) {
+        const dArr = Array.isArray(disconnectInput)
+          ? disconnectInput
+          : [disconnectInput, disconnectInput, disconnectInput, disconnectInput];
+
+        this.tapeMat.opacity = opacity;
+
+        for (let i = 0; i < BACK_BANDS.length; i++) {
+          const b = BACK_BANDS[i];
+          const d = dArr[i];
+          const pair = this.bandPairs[i];
+          pair.left.visible = opacity > 0.01;
+          pair.right.visible = opacity > 0.01;
+
+          // Left half: wraps from Front (theta = 0) around +X side to Center Back (theta = π)
+          // Note: stop slightly before π by 0.018 rad when disconnected so the gap is razor-clear!
+          const gap = d * 0.022;
+          updateRibbonCurve(pair.left, (u) => {
+            const theta = lerp(0.0, Math.PI - gap, u);
+            // Smooth wing-like lift/droop approaching center back (u -> 1)
+            const backWeight = smoothstep(0.45, 1.0, u);
+            const curve = Math.pow(backWeight, 1.35) * b.leftTip + Math.sin(u * Math.PI) * b.leftSlope;
+            return { t: clamp(b.t0 + d * curve, 0.03, 0.89), theta };
+          }, 0.0115, 0.0085, 0.0055);
+
+          // Right half: wraps from Front (theta = 2π) around -X side to Center Back (theta = π)
+          updateRibbonCurve(pair.right, (u) => {
+            const theta = lerp(Math.PI * 2, Math.PI + gap, u);
+            const backWeight = smoothstep(0.45, 1.0, u);
+            const curve = Math.pow(backWeight, 1.35) * b.rightTip + Math.sin(u * Math.PI) * b.rightSlope;
+            return { t: clamp(b.t0 + d * curve, 0.03, 0.89), theta };
+          }, 0.0115, 0.0085, 0.0055);
+        }
+      }
+
+      setEqualityMarks(op) {
+        this.eqMat.opacity = op;
+        this.eqMarks.forEach((m) => (m.visible = op > 0.01));
+      }
+    }
+
+    /* =========================================================================
+       6. RENDERER, CAMERA & LIGHTING
+       ========================================================================= */
+    const canvas = document.getElementById("webgl-stage");
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x000000, 0);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xd8cbb8, 0.92);
+    scene.add(hemiLight);
+
+    // Key light angled nicely to illuminate the BACK of the mannequin evenly with soft depth
+    const keyLight = new THREE.DirectionalLight(0xfffaf2, 0.88);
+    keyLight.position.set(-3.2, 4.4, -4.5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 18;
+    keyLight.shadow.camera.left = -3.8;
+    keyLight.shadow.camera.right = 3.8;
+    keyLight.shadow.camera.top = 3.8;
+    keyLight.shadow.camera.bottom = -3.8;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xf1f5f9, 0.48);
+    fillLight.position.set(4.0, 2.2, -2.5);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.42);
+    rimLight.position.set(0.0, 3.0, 4.5);
+    scene.add(rimLight);
+
+    const shadowFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 10),
+      new THREE.ShadowMaterial({ opacity: 0.13 })
+    );
+    shadowFloor.rotation.x = -Math.PI / 2;
+    shadowFloor.position.y = -0.44 * TORSO_H - 0.88 - 0.038;
+    shadowFloor.receiveShadow = true;
+    scene.add(shadowFloor);
+
+    const rigMain = new BackMannequinRig();
+    const rigCompare = new BackMannequinRig();
+    rigCompare.root.visible = false;
+    scene.add(rigMain.root);
+    scene.add(rigCompare.root);
+
+    function handleResize() {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener("resize", handleResize);
+    handleResize();
+
+    /* =========================================================================
+       7. CRISP VECTOR CIRCLES OVERLAY (① ② ③ ④ + MISMATCH HIGHLIGHT RINGS)
+       ========================================================================= */
+    const circleOverlay = document.getElementById("circle-overlay");
+    const _proj = new THREE.Vector3();
+
+    function projectToSvg(worldVec) {
+      _proj.copy(worldVec).project(camera);
+      return {
+        x: (_proj.x * 0.5 + 0.5) * 1920,
+        y: (-_proj.y * 0.5 + 0.5) * 1080
+      };
+    }
+
+    /* =========================================================================
+       8. MASTER TIMELINE (52 SECONDS SEAMLESS LOOP)
+       Phase 1 (00–11s): Annotated Back View with Circles ① ② ③ ④ & || Equality Marks
+       Phase 2 (11–20s): Remove Circles & || -> Pure Clean Meeting Back Lines (3D Showcase)
+       Phase 3 (20–32s): Center-Back Mismatch -> Disconnected / Flying Back Lines + Highlight Circles
+       Phase 4 (32–40s): Smoothly Morph Flying Lines -> Clean Meeting Back Lines
+       Phase 5 (40–52s): Dual Side-by-Side 3D Back Comparison (Left: Disconnected/Flying | Right: Meeting)
+       ========================================================================= */
+    const DURATION = 52.0;
+    const scrubberBar = document.getElementById("scrubber-bar");
+    const scrubberFill = document.getElementById("scrubber-fill");
+
+    function computeAdaptiveDistance(isDual) {
+      const fovRad = (camera.fov * Math.PI) / 180;
+      const tanHalfV = Math.tan(fovRad / 2);
+      const tanHalfH = tanHalfV * Math.max(0.5, camera.aspect);
+      const distVert = (4.58 / 2) / tanHalfV;
+      const neededWidth = isDual ? 3.85 : 1.75;
+      const distHoriz = (neededWidth / 2) / tanHalfH;
+      return Math.max(distVert, distHoriz);
+    }
+
+    const _wTmp = new THREE.Vector3();
+
+    function renderAtTime(t) {
+      const time = ((t % DURATION) + DURATION) % DURATION;
+      scrubberFill.style.width = `${(time / DURATION) * 100}%`;
+
+      // BACK_AZ = Math.PI places camera at (0, y, -dist) looking at (0, y, 0),
+      // so the mannequin's BACK (-Z) faces directly toward the viewer!
+      const BACK_AZ = Math.PI;
+      let camAz = BACK_AZ;
+      let camElev = 0.08;
+      const targetY = -0.06;
+
+      let splitMix = 0;
+      let disconnectMain = 0;
+      let eqOp = 0;
+      let circleOps = [0, 0, 0, 0];
+      let mismatchRingOp = 0;
+
+      rigMain.root.rotation.y = 0;
+      rigCompare.root.rotation.y = 0;
+
+      if (time < 11.0) {
+        // PHASE 1: Gentle turn into Back View + || Marks + 4 Circles ①②③④
+        const turnU = easeInOutCubic(smoothstep(0.2, 2.8, time));
+        camAz = lerp(BACK_AZ + 0.35 * Math.PI, BACK_AZ, turnU);
+        camElev = lerp(0.14, 0.07, turnU);
+
+        // Gentle 3D sway after circles appear so depth is super clear
+        camAz += Math.sin(smoothstep(6.2, 10.8, time) * Math.PI * 2) * 0.22;
+
+        eqOp = smoothstep(2.2, 3.4, time);
+        for (let i = 0; i < 4; i++) {
+          const t0 = 3.0 + i * 0.55;
+          circleOps[i] = easeInOutCubic(smoothstep(t0, t0 + 0.65, time));
+        }
+        disconnectMain = 0;
+
+      } else if (time < 20.0) {
+        // PHASE 2: Remove circles & || marks -> Pure Clean Meeting Back Lines
+        const remOut = 1 - smoothstep(11.0, 12.5, time);
+        eqOp = remOut;
+        circleOps = [remOut, remOut, remOut, remOut];
+
+        // Smooth 3D showcase rock/sweep around back & sides
+        const orb = easeInOutCubic(smoothstep(12.6, 19.6, time));
+        camAz = BACK_AZ + Math.sin(orb * Math.PI * 2) * 0.55;
+        camElev = 0.07 + Math.sin(orb * Math.PI) * 0.08;
+        disconnectMain = 0;
+
+      } else if (time < 32.0) {
+        // PHASE 3: Disconnected / Tilted / Flying Horizontal Back Lines!
+        disconnectMain = easeInOutCubic(smoothstep(20.6, 23.4, time));
+
+        // Clean circle highlights gently pulse around the 4 broken center-back points
+        mismatchRingOp = smoothstep(23.2, 24.4, time) * (1 - smoothstep(28.5, 30.0, time));
+
+        // 3D angle sweep so flying/non-meeting contours are clearly visible in 3D
+        const orb = easeInOutCubic(smoothstep(24.8, 31.6, time));
+        camAz = BACK_AZ + Math.sin(orb * Math.PI * 2) * 0.48;
+        camElev = 0.07 + Math.sin(orb * Math.PI) * 0.08;
+
+      } else if (time < 40.0) {
+        // PHASE 4: Smoothly Morph Disconnected/Flying Lines -> Clean Meeting Lines
+        camAz = BACK_AZ;
+        camElev = 0.07;
+        const fix = easeInOutCubic(smoothstep(33.2, 37.2, time));
+        disconnectMain = 1 - fix;
+
+      } else {
+        // PHASE 5: Dual Side-by-Side Back Comparison (Left: Flying/Disconnected | Right: Meeting)
+        splitMix = easeInOutCubic(smoothstep(40.0, 42.2, time));
+        camAz = BACK_AZ;
+        camElev = 0.08;
+        disconnectMain = 0;
+
+        // Gentle synchronized 3D rock so both backs show true volume
+        const sway = Math.sin(smoothstep(42.5, 51.0, time) * Math.PI * 2) * 0.34;
+        rigMain.root.rotation.y = sway;
+        rigCompare.root.rotation.y = sway;
+
+        const loopBack = easeInOutCubic(smoothstep(51.0, 52.0, time));
+        splitMix *= (1 - loopBack);
+      }
+
+      // Position single vs dual mannequins (at BACK_AZ = π: +X is screen LEFT, -X is screen RIGHT!)
+      rigMain.root.position.set(lerp(0, -0.96, splitMix), 0, 0);
+      rigCompare.root.visible = splitMix > 0.01;
+      rigCompare.root.position.set(lerp(+2.2, +0.96, splitMix), 0, 0);
+
+      rigMain.updateHorizontalBands(disconnectMain, 1);
+      rigMain.setEqualityMarks(eqOp);
+
+      rigCompare.updateHorizontalBands(1, splitMix);
+      rigCompare.setEqualityMarks(0);
+
+      // Update camera with adaptive framing so entire mannequin (finial to base) is always clear
+      const dist = computeAdaptiveDistance(splitMix > 0.15);
+      camera.position.set(
+        dist * Math.sin(camAz) * Math.cos(camElev),
+        targetY + dist * Math.sin(camElev),
+        dist * Math.cos(camAz) * Math.cos(camElev)
+      );
+      camera.lookAt(0, targetY, 0);
+
+      renderer.render(scene, camera);
+
+      /* --- Render Crisp SVG Circles (①②③④ and Mismatch Circles) --- */
+      rigMain.root.updateMatrixWorld(true);
+      const svgParts = [];
+
+      // Phase 1: Circled numbers ① ② ③ ④ matching her reference back image
+      rigMain.circleAnchors.forEach((ca, idx) => {
+        const op = circleOps[idx];
+        if (op <= 0.02) return;
+        _wTmp.copy(ca.pos).applyMatrix4(rigMain.root.matrixWorld);
+        const p = projectToSvg(_wTmp);
+        const scale = lerp(0.7, 1.0, op);
+        const r = 24 * scale;
+        svgParts.push(
+          `<g opacity="${op.toFixed(3)}">`,
+          `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="rgba(255,255,255,0.95)" stroke="#0f172a" stroke-width="3.5" />`,
+          `<text x="${p.x.toFixed(1)}" y="${(p.y + 9).toFixed(1)}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="27" font-weight="700" fill="#0f172a">${ca.num}</text>`,
+          `</g>`
+        );
+      });
+
+      // Phase 3: Clean subtle highlight circles around the 4 disconnected center-back junctions
+      if (mismatchRingOp > 0.02) {
+        const pulse = 1 + 0.08 * Math.sin(time * 6.5);
+        BACK_BANDS.forEach((band) => {
+          evalMannequin(band.t0 + 0.005, Math.PI, _wTmp);
+          _wTmp.applyMatrix4(rigMain.root.matrixWorld);
+          const p = projectToSvg(_wTmp);
+          const r = 28 * pulse;
+          svgParts.push(
+            `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r.toFixed(1)}" fill="rgba(220,38,38,0.08)" stroke="#dc2626" stroke-width="3.2" stroke-dasharray="7,5" opacity="${mismatchRingOp.toFixed(3)}" />`
+          );
+        });
+      }
+
+      circleOverlay.innerHTML = svgParts.join("");
+    }
+
+    /* =========================================================================
+       9. PLAYBACK ENGINE & SCRUBBING
+       ========================================================================= */
+    let currentTime = 0;
+    let isPlaying = true;
+    let lastTs = performance.now();
+
+    function tick(now) {
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      if (isPlaying) {
+        currentTime = (currentTime + dt) % DURATION;
+      }
+      renderAtTime(currentTime);
+      requestAnimationFrame(tick);
+    }
+
+    let scrubbing = false;
+    function scrubTo(clientX) {
+      const ratio = clamp(clientX / Math.max(1, window.innerWidth), 0, 1);
+      currentTime = ratio * DURATION;
+      renderAtTime(currentTime);
+    }
+    scrubberBar.addEventListener("pointerdown", (e) => {
+      scrubbing = true;
+      scrubberBar.setPointerCapture(e.pointerId);
+      scrubTo(e.clientX);
+    });
+    scrubberBar.addEventListener("pointermove", (e) => {
+      if (scrubbing) scrubTo(e.clientX);
+    });
+    scrubberBar.addEventListener("pointerup", () => { scrubbing = false; });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        isPlaying = !isPlaying;
+      }
+    });
+
+    window.__lectureTimeline = {
+      duration: DURATION,
+      setTime(sec) {
+        isPlaying = false;
+        currentTime = ((sec % DURATION) + DURATION) % DURATION;
+        renderAtTime(currentTime);
+      },
+      play() { isPlaying = true; },
+      pause() { isPlaying = false; }
+    };
+
+    renderAtTime(0);
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>

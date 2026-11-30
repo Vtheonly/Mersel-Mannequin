@@ -1,0 +1,1858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Dress Form Draping — Front, Side & Back Balance</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 44%, #ffffff 0%, #f9f7f2 58%, #eae5da 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #hud-svg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+
+    /* Hidden-until-hover minimal scrubber bar for video export / review */
+    #controls-zone {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 76px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 18px;
+      z-index: 20;
+    }
+
+    #controls-pill {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      width: min(560px, calc(100vw - 40px));
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: rgba(24, 26, 32, 0.82);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    #controls-zone:hover #controls-pill,
+    #controls-zone.active #controls-pill {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    #play-btn {
+      width: 30px;
+      height: 30px;
+      border: none;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.18s ease;
+    }
+
+    #play-btn:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    #scrub {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.24);
+      outline: none;
+      cursor: pointer;
+    }
+
+    #scrub::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #e03131;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+      cursor: pointer;
+    }
+
+    #scrub::-moz-range-thumb {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #e03131;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+      cursor: pointer;
+    }
+
+    #time-readout {
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.03em;
+      min-width: 78px;
+      text-align: right;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl-canvas"></canvas>
+    <svg id="hud-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+
+  <div id="controls-zone">
+    <div id="controls-pill">
+      <button id="play-btn" aria-label="Play / Pause"></button>
+      <input id="scrub" type="range" min="0" max="72" step="0.01" value="0" />
+      <div id="time-readout">00:00 / 01:12</div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+  (function () {
+    "use strict";
+
+    // =========================================================================
+    // 1. TIMELINE CONSTANTS & EASING HELPERS
+    // =========================================================================
+    var TOTAL_DURATION = 72.0;
+
+    function clamp01(v) {
+      return v < 0 ? 0 : (v > 1 ? 1 : v);
+    }
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function smoothstep(edge0, edge1, x) {
+      var t = clamp01((x - edge0) / (edge1 - edge0));
+      return t * t * (3 - 2 * t);
+    }
+
+    function easeInOutCubic(t) {
+      t = clamp01(t);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function easeOutCubic(t) {
+      t = clamp01(t);
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function easeOutBack(t) {
+      t = clamp01(t);
+      var c1 = 1.70158;
+      var c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function windowFade(t, inStart, inEnd, outStart, outEnd) {
+      if (t <= inStart || t >= outEnd) return 0;
+      if (t < inEnd) return smoothstep(inStart, inEnd, t);
+      if (t > outStart) return 1 - smoothstep(outStart, outEnd, t);
+      return 1;
+    }
+
+    // =========================================================================
+    // 2. THREE.JS SCENE, CAMERA & STUDIO LIGHTING
+    // =========================================================================
+    var canvas = document.getElementById("gl-canvas");
+    var renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      antialias: true,
+      alpha: true,
+      powerPreference: "high-performance"
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.92;
+
+    var scene = new THREE.Scene();
+
+    var FOV_DEG = 34;
+    var FOV_RAD = FOV_DEG * Math.PI / 180;
+    var TAN_HALF_FOV = Math.tan(FOV_RAD * 0.5);
+    var TARGET_Y = -0.235; // Exact midpoint between finial tip (+1.15) and steel base (-1.62)
+
+    var camera = new THREE.PerspectiveCamera(FOV_DEG, window.innerWidth / window.innerHeight, 0.1, 45);
+    camera.position.set(0, TARGET_Y + 0.12, 5.4);
+    camera.lookAt(0, TARGET_Y, 0);
+
+    // Balanced studio lighting — keeps oatmeal/beige linen warm and sculpted, never blown-out white
+    var hemiLight = new THREE.HemisphereLight(0xfaf5eb, 0xc3b29b, 0.70);
+    scene.add(hemiLight);
+
+    var keyLight = new THREE.DirectionalLight(0xfff5e4, 0.84);
+    keyLight.position.set(3.4, 5.4, 4.5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 1.0;
+    keyLight.shadow.camera.far = 16.0;
+    keyLight.shadow.camera.left = -2.4;
+    keyLight.shadow.camera.right = 2.4;
+    keyLight.shadow.camera.top = 2.4;
+    keyLight.shadow.camera.bottom = -2.4;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.015;
+    scene.add(keyLight);
+
+    var fillLight = new THREE.DirectionalLight(0xf3ece0, 0.36);
+    fillLight.position.set(-4.2, 2.2, 2.8);
+    scene.add(fillLight);
+
+    // Dedicated back/rim fill so Back View (-Z) has dimensional sculpting on shoulder blades & waist
+    var backLight = new THREE.DirectionalLight(0xf8f0e2, 0.48);
+    backLight.position.set(-2.6, 3.8, -4.6);
+    scene.add(backLight);
+
+    var sideRimLight = new THREE.DirectionalLight(0xfff9ef, 0.24);
+    sideRimLight.position.set(3.8, 2.6, -3.2);
+    scene.add(sideRimLight);
+
+    // Studio floor shadow receiver
+    var floorGeo = new THREE.PlaneGeometry(14, 14);
+    var floorMat = new THREE.ShadowMaterial({ opacity: 0.15 });
+    var floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.position.y = -1.62;
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    // =========================================================================
+    // 3. PROCEDURAL WOVEN BEIGE LINEN & TURNED WOOD TEXTURES
+    // =========================================================================
+    function createLinenTextures() {
+      var size = 512;
+      var cColor = document.createElement("canvas");
+      cColor.width = size;
+      cColor.height = size;
+      var ctxC = cColor.getContext("2d");
+
+      var cBump = document.createElement("canvas");
+      cBump.width = size;
+      cBump.height = size;
+      var ctxB = cBump.getContext("2d");
+
+      // Warm natural oatmeal/beige linen base (#DEC49E)
+      ctxC.fillStyle = "#DEC49E";
+      ctxC.fillRect(0, 0, size, size);
+
+      ctxB.fillStyle = "#808080";
+      ctxB.fillRect(0, 0, size, size);
+
+      // Deterministic PRNG for organic woven slub variation
+      var seed = 4219;
+      function rand() {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      }
+
+      // Fine warp & weft canvas threads
+      for (var i = 0; i < size; i += 2) {
+        var toneA = 205 + Math.floor((rand() - 0.5) * 18);
+        ctxC.fillStyle = "rgba(" + toneA + "," + (toneA - 28) + "," + (toneA - 62) + ",0.18)";
+        ctxC.fillRect(i, 0, 1, size);
+
+        var toneB = 226 + Math.floor((rand() - 0.5) * 16);
+        ctxC.fillStyle = "rgba(" + toneB + "," + (toneB - 24) + "," + (toneB - 54) + ",0.16)";
+        ctxC.fillRect(0, i, size, 1);
+
+        var bVal = 128 + Math.floor((rand() - 0.5) * 44);
+        ctxB.fillStyle = "rgb(" + bVal + "," + bVal + "," + bVal + ")";
+        ctxB.fillRect(i, 0, 1, size);
+        ctxB.fillRect(0, i, size, 1);
+      }
+
+      // Subtle vertical tailoring panel seam lines (matching authentic dress forms)
+      var seamXs = [0, 72, 184, 256, 328, 440];
+      ctxC.strokeStyle = "rgba(154, 124, 84, 0.22)";
+      ctxC.lineWidth = 1.5;
+      ctxB.strokeStyle = "rgba(75, 75, 75, 0.55)";
+      ctxB.lineWidth = 2;
+      for (var s = 0; s < seamXs.length; s++) {
+        ctxC.beginPath();
+        ctxC.moveTo(seamXs[s], 0);
+        ctxC.lineTo(seamXs[s], size);
+        ctxC.stroke();
+
+        ctxB.beginPath();
+        ctxB.moveTo(seamXs[s], 0);
+        ctxB.lineTo(seamXs[s], size);
+        ctxB.stroke();
+      }
+
+      var mapTex = new THREE.CanvasTexture(cColor);
+      mapTex.wrapS = THREE.RepeatWrapping;
+      mapTex.wrapT = THREE.RepeatWrapping;
+      mapTex.repeat.set(2, 2);
+      mapTex.encoding = THREE.sRGBEncoding;
+
+      var bumpTex = new THREE.CanvasTexture(cBump);
+      bumpTex.wrapS = THREE.RepeatWrapping;
+      bumpTex.wrapT = THREE.RepeatWrapping;
+      bumpTex.repeat.set(2, 2);
+
+      return { map: mapTex, bumpMap: bumpTex };
+    }
+
+    function createWoodTexture() {
+      var c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      var ctx = c.getContext("2d");
+      ctx.fillStyle = "#B97A3D";
+      ctx.fillRect(0, 0, 256, 256);
+
+      for (var y = 0; y < 256; y += 2) {
+        var shade = Math.sin(y * 0.14) * 14 + Math.cos(y * 0.37) * 7;
+        var r = Math.min(255, Math.max(0, Math.round(186 + shade)));
+        var g = Math.min(255, Math.max(0, Math.round(122 + shade * 0.72)));
+        var b = Math.min(255, Math.max(0, Math.round(62 + shade * 0.42)));
+        ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
+        ctx.fillRect(0, y, 256, 2);
+      }
+
+      var tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.encoding = THREE.sRGBEncoding;
+      return tex;
+    }
+
+    var linenTex = createLinenTextures();
+    var woodTex = createWoodTexture();
+
+    var linenMaterial = new THREE.MeshStandardMaterial({
+      map: linenTex.map,
+      bumpMap: linenTex.bumpMap,
+      bumpScale: 0.0045,
+      roughness: 0.89,
+      metalness: 0.0
+    });
+
+    var woodMaterial = new THREE.MeshStandardMaterial({
+      map: woodTex,
+      roughness: 0.44,
+      metalness: 0.04
+    });
+
+    var steelMaterial = new THREE.MeshStandardMaterial({
+      color: 0xc2c6cc,
+      roughness: 0.28,
+      metalness: 0.86
+    });
+
+    var basePlateMaterial = new THREE.MeshStandardMaterial({
+      color: 0xd0d4da,
+      roughness: 0.34,
+      metalness: 0.78
+    });
+
+    // =========================================================================
+    // 4. ANATOMICAL 3D DRESS FORM GEOMETRY & SURFACE EVALUATOR
+    //    Convention:
+    //      theta = 0      -> +Z (Front)
+    //      theta = PI/2   -> +X (Mannequin Left)
+    //      theta = PI     -> -Z (Center Back)
+    //      theta = -PI/2  -> -X (Mannequin Right / Side Profile facing camera)
+    // =========================================================================
+    var PROFILE_KEYS = [
+      { y: -0.82, rx: 0.372, rz: 0.246, zc: -0.004 },
+      { y: -0.78, rx: 0.402, rz: 0.268, zc: -0.006 },
+      { y: -0.64, rx: 0.425, rz: 0.284, zc: -0.010 },
+      { y: -0.48, rx: 0.422, rz: 0.280, zc: -0.010 },
+      { y: -0.26, rx: 0.354, rz: 0.242, zc:  0.002 },
+      { y: -0.02, rx: 0.256, rz: 0.194, zc:  0.012 },
+      { y:  0.18, rx: 0.304, rz: 0.218, zc:  0.006 },
+      { y:  0.34, rx: 0.366, rz: 0.236, zc: -0.002 },
+      { y:  0.48, rx: 0.404, rz: 0.228, zc: -0.008 },
+      { y:  0.58, rx: 0.408, rz: 0.210, zc: -0.004 },
+      { y:  0.65, rx: 0.345, rz: 0.186, zc:  0.004 },
+      { y:  0.71, rx: 0.215, rz: 0.156, zc:  0.012 },
+      { y:  0.75, rx: 0.146, rz: 0.138, zc:  0.016 },
+      { y:  0.89, rx: 0.125, rz: 0.123, zc:  0.018 }
+    ];
+
+    function sampleProfile(y) {
+      var keys = PROFILE_KEYS;
+      if (y <= keys[0].y) return keys[0];
+      var last = keys[keys.length - 1];
+      if (y >= last.y) return last;
+
+      var i = 0;
+      while (i < keys.length - 2 && y > keys[i + 1].y) i++;
+      var k0 = keys[Math.max(0, i - 1)];
+      var k1 = keys[i];
+      var k2 = keys[i + 1];
+      var k3 = keys[Math.min(keys.length - 1, i + 2)];
+
+      var t = (y - k1.y) / (k2.y - k1.y);
+      var t2 = t * t;
+      var t3 = t2 * t;
+
+      function catmull(p0, p1, p2, p3) {
+        return 0.5 * (
+          (2 * p1) +
+          (-p0 + p2) * t +
+          (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+          (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+        );
+      }
+
+      return {
+        rx: catmull(k0.rx, k1.rx, k2.rx, k3.rx),
+        rz: catmull(k0.rz, k1.rz, k2.rz, k3.rz),
+        zc: catmull(k0.zc, k1.zc, k2.zc, k3.zc)
+      };
+    }
+
+    function wrapAngleSigned(a) {
+      var TwoPI = Math.PI * 2;
+      a = ((a % TwoPI) + TwoPI) % TwoPI;
+      if (a > Math.PI) a -= TwoPI;
+      return a;
+    }
+
+    function evalTorsoPoint(y, theta, out) {
+      var prof = sampleProfile(y);
+      var sinT = Math.sin(theta);
+      var cosT = Math.cos(theta);
+      var aSigned = wrapAngleSigned(theta);
+      var absA = Math.abs(aSigned);
+      var backDelta = Math.abs(wrapAngleSigned(theta - Math.PI));
+
+      // Gentle shoulder / armhole plane shaping (smooth sculpted dress form, no rings)
+      var armEnv = Math.exp(-Math.pow((y - 0.52) / 0.14, 2));
+      var sideMask = Math.pow(Math.abs(sinT), 4);
+      var rx = prof.rx * (1 - 0.045 * armEnv * sideMask);
+
+      var rz = prof.rz;
+      var x = rx * sinT;
+      var z = prof.zc + rz * cosT;
+
+      // Sculpted dual bust mounds (+Z)
+      if (y > 0.08 && y < 0.62 && cosT > 0) {
+        var bustY = Math.exp(-Math.pow((y - 0.345) / 0.125, 2));
+        var bustTheta = Math.exp(-Math.pow((absA - 0.43) / 0.285, 2));
+        var bridge = Math.exp(-Math.pow(absA / 0.16, 2));
+        z += 0.072 * bustY * bustTheta * (1 - 0.52 * bridge);
+      }
+
+      // Lower abdomen gentle convexity (+Z)
+      if (y > -0.68 && y < -0.10 && cosT > 0) {
+        var bellyY = Math.exp(-Math.pow((y + 0.39) / 0.18, 2));
+        var bellyT = Math.pow(cosT, 1.8);
+        z += 0.018 * bellyY * bellyT;
+      }
+
+      // Sculpted glute fullness (-Z) & lumbar waist hollow
+      if (y > -0.78 && y < -0.18 && cosT < 0) {
+        var gluteY = Math.exp(-Math.pow((y + 0.50) / 0.17, 2));
+        var gluteTheta = Math.exp(-Math.pow((backDelta - 0.42) / 0.38, 2));
+        z -= 0.048 * gluteY * gluteTheta;
+      }
+      if (y > -0.14 && y < 0.24 && cosT < 0) {
+        var lumY = Math.exp(-Math.pow((y - 0.02) / 0.12, 2));
+        var lumT = Math.exp(-Math.pow(backDelta / 0.45, 2));
+        z += 0.020 * lumY * lumT;
+      }
+
+      // Soft shoulder blade curvature (-Z upper back)
+      if (y > 0.20 && y < 0.64 && cosT < 0) {
+        var scapY = Math.exp(-Math.pow((y - 0.44) / 0.14, 2));
+        var scapT = Math.exp(-Math.pow((backDelta - 0.52) / 0.34, 2));
+        z -= 0.020 * scapY * scapT;
+      }
+
+      out.x = x;
+      out.y = y;
+      out.z = z;
+      return out;
+    }
+
+    var _tmpP0 = { x: 0, y: 0, z: 0 };
+    var _tmpP1 = { x: 0, y: 0, z: 0 };
+    var _tmpP2 = { x: 0, y: 0, z: 0 };
+    var _tmpP3 = { x: 0, y: 0, z: 0 };
+
+    function evalTorsoNormal(y, theta, out) {
+      var epsY = 0.004;
+      var epsT = 0.006;
+      var y0 = Math.max(-0.82, y - epsY);
+      var y1 = Math.min(0.89, y + epsY);
+      evalTorsoPoint(y, theta + epsT, _tmpP0);
+      evalTorsoPoint(y, theta - epsT, _tmpP1);
+      evalTorsoPoint(y1, theta, _tmpP2);
+      evalTorsoPoint(y0, theta, _tmpP3);
+
+      // dTheta x dY points outward
+      var tx = _tmpP0.x - _tmpP1.x;
+      var ty = _tmpP0.y - _tmpP1.y;
+      var tz = _tmpP0.z - _tmpP1.z;
+
+      var ux = _tmpP2.x - _tmpP3.x;
+      var uy = _tmpP2.y - _tmpP3.y;
+      var uz = _tmpP2.z - _tmpP3.z;
+
+      var nx = ty * uz - tz * uy;
+      var ny = tz * ux - tx * uz;
+      var nz = tx * uy - ty * ux;
+      var len = Math.hypot(nx, ny, nz) || 1;
+      out.x = nx / len;
+      out.y = ny / len;
+      out.z = nz / len;
+      return out;
+    }
+
+    function buildTorsoGeometry() {
+      var NY = 110;
+      var NT = 128;
+      var yMin = -0.82;
+      var yMax = 0.89;
+
+      // Include bottom cap + main torso + top neck cap cleanly
+      var vertCount = (NY + 1) * (NT + 1) + (NT + 2) * 2;
+      var positions = new Float32Array(vertCount * 3);
+      var normals = new Float32Array(vertCount * 3);
+      var uvs = new Float32Array(vertCount * 2);
+      var indices = [];
+
+      var p = { x: 0, y: 0, z: 0 };
+      var n = { x: 0, y: 0, z: 0 };
+      var vIdx = 0;
+
+      for (var iy = 0; iy <= NY; iy++) {
+        var v = iy / NY;
+        var y = lerp(yMin, yMax, v);
+        for (var it = 0; it <= NT; it++) {
+          var u = it / NT;
+          var theta = u * Math.PI * 2;
+          evalTorsoPoint(y, theta, p);
+          evalTorsoNormal(y, theta, n);
+
+          positions[vIdx * 3] = p.x;
+          positions[vIdx * 3 + 1] = p.y;
+          positions[vIdx * 3 + 2] = p.z;
+
+          normals[vIdx * 3] = n.x;
+          normals[vIdx * 3 + 1] = n.y;
+          normals[vIdx * 3 + 2] = n.z;
+
+          uvs[vIdx * 2] = u;
+          uvs[vIdx * 2 + 1] = v;
+          vIdx++;
+        }
+      }
+
+      // Main torso quads: (b-a)x(c-a) -> +dTheta x +dY = outward normal
+      for (var iy2 = 0; iy2 < NY; iy2++) {
+        for (var it2 = 0; it2 < NT; it2++) {
+          var a = iy2 * (NT + 1) + it2;
+          var b = a + 1;
+          var c = (iy2 + 1) * (NT + 1) + it2;
+          var d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+      }
+
+      // Bottom cap (y = yMin, normal -Y)
+      var botCenterIdx = vIdx;
+      positions[vIdx * 3] = 0;
+      positions[vIdx * 3 + 1] = yMin - 0.018;
+      positions[vIdx * 3 + 2] = -0.004;
+      normals[vIdx * 3] = 0;
+      normals[vIdx * 3 + 1] = -1;
+      normals[vIdx * 3 + 2] = 0;
+      uvs[vIdx * 2] = 0.5;
+      uvs[vIdx * 2 + 1] = 0;
+      vIdx++;
+
+      for (var itb = 0; itb <= NT; itb++) {
+        var thetaB = (itb / NT) * Math.PI * 2;
+        evalTorsoPoint(yMin, thetaB, p);
+        positions[vIdx * 3] = p.x;
+        positions[vIdx * 3 + 1] = p.y;
+        positions[vIdx * 3 + 2] = p.z;
+        normals[vIdx * 3] = 0;
+        normals[vIdx * 3 + 1] = -1;
+        normals[vIdx * 3 + 2] = 0;
+        uvs[vIdx * 2] = itb / NT;
+        uvs[vIdx * 2 + 1] = 0;
+        vIdx++;
+      }
+      for (var itb2 = 0; itb2 < NT; itb2++) {
+        var r0 = botCenterIdx + 1 + itb2;
+        var r1 = r0 + 1;
+        indices.push(botCenterIdx, r1, r0);
+      }
+
+      // Top cap (y = yMax, normal +Y)
+      var topCenterIdx = vIdx;
+      positions[vIdx * 3] = 0;
+      positions[vIdx * 3 + 1] = yMax;
+      positions[vIdx * 3 + 2] = 0.018;
+      normals[vIdx * 3] = 0;
+      normals[vIdx * 3 + 1] = 1;
+      normals[vIdx * 3 + 2] = 0;
+      uvs[vIdx * 2] = 0.5;
+      uvs[vIdx * 2 + 1] = 1;
+      vIdx++;
+
+      for (var itt = 0; itt <= NT; itt++) {
+        var thetaT = (itt / NT) * Math.PI * 2;
+        evalTorsoPoint(yMax, thetaT, p);
+        positions[vIdx * 3] = p.x;
+        positions[vIdx * 3 + 1] = p.y;
+        positions[vIdx * 3 + 2] = p.z;
+        normals[vIdx * 3] = 0;
+        normals[vIdx * 3 + 1] = 1;
+        normals[vIdx * 3 + 2] = 0;
+        uvs[vIdx * 2] = itt / NT;
+        uvs[vIdx * 2 + 1] = 1;
+        vIdx++;
+      }
+      for (var itt2 = 0; itt2 < NT; itt2++) {
+        var t0 = topCenterIdx + 1 + itt2;
+        var t1 = t0 + 1;
+        indices.push(topCenterIdx, t0, t1);
+      }
+
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      return geo;
+    }
+
+    function buildWoodenFinialGeometry() {
+      // Turned hourglass wooden finial + collar disc sitting neatly at (0, 0.89, 0.018)
+      var pts = [
+        new THREE.Vector2(0.000, 0.000),
+        new THREE.Vector2(0.132, 0.000),
+        new THREE.Vector2(0.136, 0.014),
+        new THREE.Vector2(0.128, 0.028),
+        new THREE.Vector2(0.088, 0.042),
+        new THREE.Vector2(0.040, 0.056),
+        new THREE.Vector2(0.032, 0.082),
+        new THREE.Vector2(0.048, 0.145),
+        new THREE.Vector2(0.062, 0.215),
+        new THREE.Vector2(0.056, 0.246),
+        new THREE.Vector2(0.032, 0.260),
+        new THREE.Vector2(0.000, 0.264)
+      ];
+      return new THREE.LatheGeometry(pts, 48);
+    }
+
+    var sharedTorsoGeo = buildTorsoGeometry();
+    var sharedFinialGeo = buildWoodenFinialGeometry();
+    var sharedPoleGeo = new THREE.CylinderGeometry(0.020, 0.020, 0.80, 24);
+    var sharedFerruleGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.036, 24);
+    var sharedBaseGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0.000, 0.000),
+      new THREE.Vector2(0.355, 0.000),
+      new THREE.Vector2(0.355, 0.012),
+      new THREE.Vector2(0.320, 0.022),
+      new THREE.Vector2(0.065, 0.026),
+      new THREE.Vector2(0.045, 0.042),
+      new THREE.Vector2(0.000, 0.042)
+    ], 48);
+
+    // =========================================================================
+    // 5. ZERO-GC SURFACE-HUGGING 3D RIBBON SYSTEM
+    //    Produces beveled, outward-wound ribbon strips flush on the linen mesh
+    // =========================================================================
+    function createRibbon(parentGroup, maxSegs, halfW, lift, colorHex) {
+      var numSamples = maxSegs + 1;
+      var posArr = new Float32Array(numSamples * 4 * 3);
+      var normArr = new Float32Array(numSamples * 4 * 3);
+      var idxArr = [];
+
+      for (var s = 0; s < maxSegs; s++) {
+        for (var k = 0; k < 3; k++) {
+          var i0 = s * 4 + k;
+          var i1 = i0 + 1;
+          var i2 = (s + 1) * 4 + k + 1;
+          var i3 = (s + 1) * 4 + k;
+          // Outward winding: (+B) x (+T) = +N
+          idxArr.push(i0, i1, i2, i0, i2, i3);
+        }
+      }
+
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(normArr, 3));
+      geo.setIndex(idxArr);
+      geo.setDrawRange(0, 0);
+
+      var mat = new THREE.MeshStandardMaterial({
+        color: colorHex !== undefined ? colorHex : 0xd82424,
+        roughness: 0.48,
+        metalness: 0.04,
+        transparent: false,
+        opacity: 1
+      });
+
+      var mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      parentGroup.add(mesh);
+
+      var scratchPts = new Float32Array(numSamples * 3);
+      var scratchNrms = new Float32Array(numSamples * 3);
+
+      return {
+        mesh: mesh,
+        geo: geo,
+        mat: mat,
+        maxSegs: maxSegs,
+        halfW: halfW,
+        lift: lift,
+        posArr: posArr,
+        normArr: normArr,
+        scratchPts: scratchPts,
+        scratchNrms: scratchNrms
+      };
+    }
+
+    var _rPos = { x: 0, y: 0, z: 0 };
+    var _rNrm = { x: 0, y: 0, z: 0 };
+
+    function updateRibbon(ribbon, activeSegs, sampleFn, opacity, extraLift) {
+      if (opacity <= 0.015 || activeSegs < 2) {
+        ribbon.mesh.visible = false;
+        return;
+      }
+      ribbon.mesh.visible = true;
+      if (opacity >= 0.985) {
+        if (ribbon.mat.transparent) {
+          ribbon.mat.transparent = false;
+          ribbon.mat.depthWrite = true;
+          ribbon.mat.needsUpdate = true;
+        }
+        ribbon.mat.opacity = 1;
+      } else {
+        if (!ribbon.mat.transparent) {
+          ribbon.mat.transparent = true;
+          ribbon.mat.depthWrite = false;
+          ribbon.mat.needsUpdate = true;
+        }
+        ribbon.mat.opacity = opacity;
+      }
+
+      var segs = Math.min(ribbon.maxSegs, activeSegs);
+      var sPts = ribbon.scratchPts;
+      var sNrms = ribbon.scratchNrms;
+      var s;
+
+      for (s = 0; s <= segs; s++) {
+        var u = s / segs;
+        sampleFn(u, _rPos, _rNrm);
+        sPts[s * 3] = _rPos.x;
+        sPts[s * 3 + 1] = _rPos.y;
+        sPts[s * 3 + 2] = _rPos.z;
+        sNrms[s * 3] = _rNrm.x;
+        sNrms[s * 3 + 1] = _rNrm.y;
+        sNrms[s * 3 + 2] = _rNrm.z;
+      }
+
+      var posArr = ribbon.posArr;
+      var normArr = ribbon.normArr;
+      var hw = ribbon.halfW;
+      var baseOff = 0.0008 + (extraLift || 0);
+      var peakLift = ribbon.lift;
+
+      for (s = 0; s <= segs; s++) {
+        var iPrev = s === 0 ? 0 : s - 1;
+        var iNext = s === segs ? segs : s + 1;
+
+        var tx = sPts[iNext * 3] - sPts[iPrev * 3];
+        var ty = sPts[iNext * 3 + 1] - sPts[iPrev * 3 + 1];
+        var tz = sPts[iNext * 3 + 2] - sPts[iPrev * 3 + 2];
+        var tLen = Math.hypot(tx, ty, tz) || 1;
+        tx /= tLen;
+        ty /= tLen;
+        tz /= tLen;
+
+        var nx = sNrms[s * 3];
+        var ny = sNrms[s * 3 + 1];
+        var nz = sNrms[s * 3 + 2];
+        var nLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
+
+        // B = T x N
+        var bx = ty * nz - tz * ny;
+        var by = tz * nx - tx * nz;
+        var bz = tx * ny - ty * nx;
+        var bLen = Math.hypot(bx, by, bz) || 1;
+        bx /= bLen;
+        by /= bLen;
+        bz /= bLen;
+
+        var endTaper = (s === 0 || s === segs) ? 0.14 : 1.0;
+        var px = sPts[s * 3];
+        var py = sPts[s * 3 + 1];
+        var pz = sPts[s * 3 + 2];
+
+        var bOff0 = -hw;
+        var bOff1 = -0.68 * hw;
+        var bOff2 = 0.68 * hw;
+        var bOff3 = hw;
+
+        var nOffEdge = baseOff;
+        var nOffTop = baseOff + peakLift * endTaper;
+
+        var vBase = s * 12; // 4 verts * 3 floats
+
+        // v0
+        posArr[vBase]     = px + bx * bOff0 + nx * nOffEdge;
+        posArr[vBase + 1] = py + by * bOff0 + ny * nOffEdge;
+        posArr[vBase + 2] = pz + bz * bOff0 + nz * nOffEdge;
+        // v1
+        posArr[vBase + 3] = px + bx * bOff1 + nx * nOffTop;
+        posArr[vBase + 4] = py + by * bOff1 + ny * nOffTop;
+        posArr[vBase + 5] = pz + bz * bOff1 + nz * nOffTop;
+        // v2
+        posArr[vBase + 6] = px + bx * bOff2 + nx * nOffTop;
+        posArr[vBase + 7] = py + by * bOff2 + ny * nOffTop;
+        posArr[vBase + 8] = pz + bz * bOff2 + nz * nOffTop;
+        // v3
+        posArr[vBase + 9]  = px + bx * bOff3 + nx * nOffEdge;
+        posArr[vBase + 10] = py + by * bOff3 + ny * nOffEdge;
+        posArr[vBase + 11] = pz + bz * bOff3 + nz * nOffEdge;
+
+        // Normals with subtle bevel shading
+        var k, bBias, knx, kny, knz, kl;
+        for (k = 0; k < 4; k++) {
+          bBias = k === 0 ? -0.52 : (k === 1 ? -0.16 : (k === 2 ? 0.16 : 0.52));
+          knx = nx + bx * bBias;
+          kny = ny + by * bBias;
+          knz = nz + bz * bBias;
+          kl = Math.hypot(knx, kny, knz) || 1;
+          normArr[vBase + k * 3]     = knx / kl;
+          normArr[vBase + k * 3 + 1] = kny / kl;
+          normArr[vBase + k * 3 + 2] = knz / kl;
+        }
+      }
+
+      ribbon.geo.setDrawRange(0, segs * 18);
+      ribbon.geo.attributes.position.needsUpdate = true;
+      ribbon.geo.attributes.normal.needsUpdate = true;
+    }
+
+    // =========================================================================
+    // 6. DRESSMAKER 3D PUSH-PINS & CURVE DEFINITIONS
+    // =========================================================================
+    var pinNeedleGeo = new THREE.CylinderGeometry(0.0038, 0.0020, 0.115, 16);
+    var pinHeadGeo = new THREE.SphereGeometry(0.019, 24, 24);
+    var pinNeedleMat = new THREE.MeshStandardMaterial({
+      color: 0xe6eaef,
+      roughness: 0.16,
+      metalness: 0.94
+    });
+    var pinHeadMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2b3d,
+      roughness: 0.18,
+      metalness: 0.15
+    });
+
+    function createPinMesh() {
+      var g = new THREE.Group();
+      // Local +Y is pin shaft direction away from surface; tip at y = 0, head at y = 0.115
+      var shaft = new THREE.Mesh(pinNeedleGeo, pinNeedleMat);
+      shaft.position.y = 0.056;
+      shaft.castShadow = true;
+      g.add(shaft);
+
+      var head = new THREE.Mesh(pinHeadGeo, pinHeadMat);
+      head.position.y = 0.118;
+      head.castShadow = true;
+      g.add(head);
+
+      return g;
+    }
+
+    // Shared heights across Side & Back views
+    var Y_BUST = 0.34;
+    var Y_WAIST = -0.02;
+    var Y_HIGH_HIP = -0.26;
+    var Y_HIP = -0.48;
+    var Y_NECK = 0.742;
+    var SIDE_THETA = -Math.PI * 0.5; // -X side profile facing camera at az = -PI/2
+
+    // Curved right-back princess seam theta(y) for theta > PI (appears on right side in Back View)
+    function princessTheta(y) {
+      if (y >= Y_WAIST) {
+        var t = clamp01((y - Y_WAIST) / (0.62 - Y_WAIST));
+        // Smooth inward pinch at waist (PI + 0.27) sweeping out to shoulder (PI + 0.62)
+        return Math.PI + 0.27 + 0.35 * Math.pow(t, 0.88);
+      } else {
+        var tb = clamp01((Y_WAIST - y) / (Y_HIP - Y_WAIST));
+        // Curves gracefully outward over hip to PI + 0.49, then stays straight vertically below hip
+        var smoothCurve = tb < 1 ? Math.sin(tb * Math.PI * 0.5) : 1;
+        return Math.PI + 0.27 + 0.22 * smoothCurve;
+      }
+    }
+
+    // Side-profile subtle crooked offsets (front-to-back slope via cos(theta))
+    var SIDE_TILTS = [
+      +0.036, // Bust: front higher, back lower
+      -0.032, // Waist: front lower, back higher
+      +0.028, // High hip: front higher, back lower
+      -0.034  // Hip: front lower, back higher
+    ];
+
+    // Back-view disconnected/flying offsets ("طايرين / ماهومش متلاقيين في نفس النقطة")
+    var BACK_BREAKS = [
+      // [leftCenterShift, leftWingSlope, rightCenterShift, rightWingSlope]
+      { lc: +0.024, lw: +0.028, rc: -0.025, rw: -0.026 }, // Upper Back
+      { lc: -0.022, lw: -0.026, rc: +0.025, rw: +0.030 }, // Waist
+      { lc: +0.021, lw: +0.024, rc: -0.024, rw: -0.025 }, // High Hip
+      { lc: -0.025, lw: -0.024, rc: +0.023, rw: +0.027 }  // Hip
+    ];
+
+    var LEVEL_YS = [Y_BUST, Y_WAIST, Y_HIGH_HIP, Y_HIP];
+
+    // =========================================================================
+    // 7. BUILD MANNEQUIN RIG (SHARED BODY + INDEPENDENT DYNAMIC RIBBONS)
+    // =========================================================================
+    function createMannequinRig() {
+      var group = new THREE.Group();
+      scene.add(group);
+
+      // Torso mesh
+      var torso = new THREE.Mesh(sharedTorsoGeo, linenMaterial);
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      group.add(torso);
+
+      // Wooden finial
+      var finial = new THREE.Mesh(sharedFinialGeo, woodMaterial);
+      finial.position.set(0, 0.888, 0.018);
+      finial.castShadow = true;
+      finial.receiveShadow = true;
+      group.add(finial);
+
+      // Steel ferrule + stand pole + disc base
+      var ferrule = new THREE.Mesh(sharedFerruleGeo, steelMaterial);
+      ferrule.position.set(0, -0.835, -0.004);
+      ferrule.castShadow = true;
+      group.add(ferrule);
+
+      var pole = new THREE.Mesh(sharedPoleGeo, steelMaterial);
+      pole.position.set(0, -1.21, -0.004);
+      pole.castShadow = true;
+      group.add(pole);
+
+      var base = new THREE.Mesh(sharedBaseGeo, basePlateMaterial);
+      base.position.set(0, -1.62, -0.004);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // --- Dynamic Tape Ribbons ---
+      var neckLoop = createRibbon(group, 110, 0.0065, 0.0036, 0xd82424);
+      var centerFrontVert = createRibbon(group, 72, 0.0068, 0.0038, 0xd82424);
+      var centerBackVert = createRibbon(group, 72, 0.0068, 0.0038, 0xd82424);
+      var rightPrincess = createRibbon(group, 72, 0.0064, 0.0037, 0xd82424);
+      var sideVert = createRibbon(group, 72, 0.0066, 0.0037, 0xd82424);
+      var neckSlope = createRibbon(group, 28, 0.0064, 0.0037, 0xd82424);
+
+      // 4 horizontal levels split into Left (theta: 0 -> PI) and Right (theta: PI -> 2PI)
+      // Splitting cleanly supports BOTH continuous level/crooked loops AND broken back junctions!
+      var horizLeft = [];
+      var horizRight = [];
+      for (var lv = 0; lv < 4; lv++) {
+        horizLeft.push(createRibbon(group, 72, 0.0068, 0.0038, 0xd82424));
+        horizRight.push(createRibbon(group, 72, 0.0068, 0.0038, 0xd82424));
+      }
+
+      // 4 crisp 90-degree square corner brackets at Side Seam intersections (2 segments each: vert + horiz)
+      var cornerH = [];
+      var cornerV = [];
+      for (var ci = 0; ci < 4; ci++) {
+        cornerH.push(createRibbon(group, 8, 0.0032, 0.0022, 0x22262e));
+        cornerV.push(createRibbon(group, 8, 0.0032, 0.0022, 0x22262e));
+      }
+
+      // 3 Back View double-bar equality marks ("||") -> 6 tiny crisp vertical red bars
+      var eqBars = [];
+      for (var ei = 0; ei < 6; ei++) {
+        eqBars.push(createRibbon(group, 10, 0.0052, 0.0038, 0xd82424));
+      }
+
+      // 4 Physical 3D Dressmaker Pins (for Side View)
+      var pins = [];
+      var pinConfigs = [
+        { y: 0.625, theta: SIDE_THETA + 0.03 }, // Pin 1: Shoulder/neck
+        { y: 0.465, theta: SIDE_THETA },        // Pin 2: Upper side seam
+        { y: Y_WAIST, theta: SIDE_THETA },      // Pin 3: Waist
+        { y: Y_HIP, theta: SIDE_THETA }         // Pin 4: Hip
+      ];
+      var upVec = new THREE.Vector3(0, 1, 0);
+      var pBase = { x: 0, y: 0, z: 0 };
+      var pNorm = { x: 0, y: 0, z: 0 };
+      for (var pi = 0; pi < 4; pi++) {
+        var pc = pinConfigs[pi];
+        evalTorsoPoint(pc.y, pc.theta, pBase);
+        evalTorsoNormal(pc.y, pc.theta, pNorm);
+        // Angle pin slightly upward & slightly forward (+Z) so needle + head silhouette read clearly
+        var dir = new THREE.Vector3(
+          pNorm.x * 0.72,
+          pNorm.y * 0.72 + 0.56,
+          pNorm.z * 0.72 + 0.34
+        ).normalize();
+        var mesh = createPinMesh();
+        mesh.quaternion.setFromUnitVectors(upVec, dir);
+        mesh.visible = false;
+        group.add(mesh);
+        pins.push({
+          mesh: mesh,
+          base: new THREE.Vector3(pBase.x + pNorm.x * 0.002, pBase.y + pNorm.y * 0.002, pBase.z + pNorm.z * 0.002),
+          dir: dir
+        });
+      }
+
+      return {
+        group: group,
+        neckLoop: neckLoop,
+        centerFrontVert: centerFrontVert,
+        centerBackVert: centerBackVert,
+        rightPrincess: rightPrincess,
+        sideVert: sideVert,
+        neckSlope: neckSlope,
+        horizLeft: horizLeft,
+        horizRight: horizRight,
+        cornerH: cornerH,
+        cornerV: cornerV,
+        eqBars: eqBars,
+        pins: pins
+      };
+    }
+
+    var rigA = createMannequinRig();
+    var rigB = createMannequinRig();
+    rigB.group.visible = false;
+
+    // =========================================================================
+    // 8. UPDATE A RIG GIVEN EXACT GEOMETRIC PARAMETERS (ZERO GC)
+    // =========================================================================
+    var _up = { x: 0, y: 0, z: 0 };
+    var _un = { x: 0, y: 0, z: 0 };
+
+    function evalSplitHorizY(levelIdx, theta, isLeftHalf, crookFactor, backMismatch) {
+      var y0 = LEVEL_YS[levelIdx];
+      var y = y0;
+
+      // Side-profile subtle crooked slope around full torso
+      if (crookFactor > 0.0001) {
+        y += crookFactor * SIDE_TILTS[levelIdx] * Math.cos(theta);
+      }
+
+      // Back-view disconnected / flying halves breaking apart at center-back (theta = PI)
+      if (backMismatch > 0.0001) {
+        var b = BACK_BREAKS[levelIdx];
+        var distFromCenter = Math.abs(theta - Math.PI);
+        var env = Math.exp(-Math.pow(distFromCenter / 1.45, 2));
+        var wing = Math.sin(Math.min(Math.PI * 0.5, distFromCenter * 1.35));
+        if (isLeftHalf) {
+          y += backMismatch * (b.lc + b.lw * wing) * env;
+        } else {
+          y += backMismatch * (b.rc + b.rw * wing) * env;
+        }
+      }
+
+      return y;
+    }
+
+    function updateRig(rig, cfg) {
+      // cfg: {
+      //   neckAlpha, centerFrontAlpha, centerBackAlpha, rightPrincessAlpha,
+      //   sideVertAlpha, neckSlopeAlpha, cornerAlpha, eqAlpha,
+      //   horizAlphas: [4], crookFactor, backMismatch,
+      //   pinSlides: [4], pinVisible: [4]
+      // }
+
+      // 1. Neck collar loop (partial or full depending on view; continuous loop looks great in 3D!)
+      updateRibbon(rig.neckLoop, 96, function (u, outP, outN) {
+        var theta = u * Math.PI * 2;
+        evalTorsoPoint(Y_NECK, theta, outP);
+        evalTorsoNormal(Y_NECK, theta, outN);
+      }, cfg.neckAlpha, 0.0001);
+
+      // 2. Center Front Vertical (theta = 0)
+      updateRibbon(rig.centerFrontVert, 64, function (u, outP, outN) {
+        var y = lerp(-0.815, Y_NECK, u);
+        evalTorsoPoint(y, 0, outP);
+        evalTorsoNormal(y, 0, outN);
+      }, cfg.centerFrontAlpha, 0.0001);
+
+      // 3. Center Back Vertical (theta = PI)
+      updateRibbon(rig.centerBackVert, 64, function (u, outP, outN) {
+        var y = lerp(-0.815, Y_NECK, u);
+        evalTorsoPoint(y, Math.PI, outP);
+        evalTorsoNormal(y, Math.PI, outN);
+      }, cfg.centerBackAlpha, 0.0002);
+
+      // 4. Curved Right Back Princess Line
+      updateRibbon(rig.rightPrincess, 64, function (u, outP, outN) {
+        var y = lerp(-0.815, 0.625, u);
+        var th = princessTheta(y);
+        evalTorsoPoint(y, th, outP);
+        evalTorsoNormal(y, th, outN);
+      }, cfg.rightPrincessAlpha, 0.0001);
+
+      // 5. Side Profile Vertical Side Seam (theta = -PI/2)
+      updateRibbon(rig.sideVert, 64, function (u, outP, outN) {
+        var y = lerp(-0.815, 0.625, u);
+        evalTorsoPoint(y, SIDE_THETA, outP);
+        evalTorsoNormal(y, SIDE_THETA, outN);
+      }, cfg.sideVertAlpha, 0.0001);
+
+      // 6. Side Profile Shoulder/Neck Slope Line (from shoulder intersection up to neck base)
+      updateRibbon(rig.neckSlope, 24, function (u, outP, outN) {
+        var y = lerp(0.605, Y_NECK, u);
+        var th = lerp(SIDE_THETA + 0.02, SIDE_THETA - 0.14, u);
+        evalTorsoPoint(y, th, outP);
+        evalTorsoNormal(y, th, outN);
+      }, cfg.neckSlopeAlpha, 0.0001);
+
+      // 7. 4 Horizontal Levels (Left Half: 0 -> PI - gap, Right Half: PI + gap -> 2*PI)
+      var halfGap = cfg.backMismatch * 0.026;
+      for (var lv = 0; lv < 4; lv++) {
+        var alpha = cfg.horizAlphas[lv];
+        (function (levelIdx, lvAlpha) {
+          updateRibbon(rig.horizLeft[levelIdx], 64, function (u, outP, outN) {
+            var th = lerp(0, Math.PI - halfGap, u);
+            var y = evalSplitHorizY(levelIdx, th, true, cfg.crookFactor, cfg.backMismatch);
+            evalTorsoPoint(y, th, outP);
+            evalTorsoNormal(y, th, outN);
+          }, lvAlpha, 0.0004);
+
+          updateRibbon(rig.horizRight[levelIdx], 64, function (u, outP, outN) {
+            var th = lerp(Math.PI + halfGap, Math.PI * 2, u);
+            var y = evalSplitHorizY(levelIdx, th, false, cfg.crookFactor, cfg.backMismatch);
+            evalTorsoPoint(y, th, outP);
+            evalTorsoNormal(y, th, outN);
+          }, lvAlpha, 0.0004);
+        })(lv, alpha);
+      }
+
+      // 8. 90-degree right-angle surface markers along Side Seam
+      for (var ci = 0; ci < 4; ci++) {
+        (function (cIdx) {
+          var baseY = LEVEL_YS[cIdx];
+          var offY = 0.036;
+          var offTh = 0.088;
+          // Horizontal top bar of corner square
+          updateRibbon(rig.cornerH[cIdx], 6, function (u, outP, outN) {
+            var th = lerp(SIDE_THETA, SIDE_THETA + offTh, u);
+            evalTorsoPoint(baseY + offY, th, outP);
+            evalTorsoNormal(baseY + offY, th, outN);
+          }, cfg.cornerAlpha, 0.0007);
+          // Vertical front bar of corner square
+          updateRibbon(rig.cornerV[cIdx], 6, function (u, outP, outN) {
+            var y = lerp(baseY, baseY + offY, u);
+            evalTorsoPoint(y, SIDE_THETA + offTh, outP);
+            evalTorsoNormal(y, SIDE_THETA + offTh, outN);
+          }, cfg.cornerAlpha, 0.0007);
+        })(ci);
+      }
+
+      // 9. Back View || Double-Bar Equality Marks (Upper Back, Waist, Hip)
+      var eqTargets = [
+        { y: Y_BUST, th: Math.PI + 0.25, halfH: 0.036, sep: 0.015 },
+        { y: Y_WAIST, th: Math.PI + 0.135, halfH: 0.028, sep: 0.014 },
+        { y: Y_HIP, th: Math.PI + 0.24, halfH: 0.036, sep: 0.015 }
+      ];
+      for (var ei = 0; ei < 3; ei++) {
+        (function (idx, eq) {
+          updateRibbon(rig.eqBars[idx * 2], 8, function (u, outP, outN) {
+            var y = lerp(eq.y - eq.halfH, eq.y + eq.halfH, u);
+            var th = eq.th - eq.sep;
+            evalTorsoPoint(y, th, outP);
+            evalTorsoNormal(y, th, outN);
+          }, cfg.eqAlpha, 0.0007);
+
+          updateRibbon(rig.eqBars[idx * 2 + 1], 8, function (u, outP, outN) {
+            var y = lerp(eq.y - eq.halfH, eq.y + eq.halfH, u);
+            var th = eq.th + eq.sep;
+            evalTorsoPoint(y, th, outP);
+            evalTorsoNormal(y, th, outN);
+          }, cfg.eqAlpha, 0.0007);
+        })(ei, eqTargets[ei]);
+      }
+
+      // 10. 3D Physical Pins
+      for (var pi = 0; pi < 4; pi++) {
+        var pin = rig.pins[pi];
+        var pVis = cfg.pinVisible[pi];
+        if (pVis <= 0.01) {
+          pin.mesh.visible = false;
+        } else {
+          pin.mesh.visible = true;
+          var slide = cfg.pinSlides[pi];
+          pin.mesh.position.set(
+            pin.base.x + pin.dir.x * slide,
+            pin.base.y + pin.dir.y * slide,
+            pin.base.z + pin.dir.z * slide
+          );
+          var sScale = Math.min(1, pVis);
+          pin.mesh.scale.setScalar(sScale);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 9. CRISP 3D-TRACKED VECTOR SVG OVERLAYS (PRE-ALLOCATED, ZERO GC)
+    //    - Side View Pin Number Badges (1..4)
+    //    - Back View Reference Circle Badges (1..4 matching ①②③④)
+    //    - Back View Broken-Junction Diagnostic Dashed Circles
+    // =========================================================================
+    var hudSvg = document.getElementById("hud-svg");
+    var SVG_NS = "http://www.w3.org/2000/svg";
+
+    function createSvgEl(tag, attrs) {
+      var el = document.createElementNS(SVG_NS, tag);
+      for (var k in attrs) {
+        if (Object.prototype.hasOwnProperty.call(attrs, k)) {
+          el.setAttribute(k, attrs[k]);
+        }
+      }
+      return el;
+    }
+
+    // Pin badges (Side View)
+    var pinBadges = [];
+    var PIN_BADGE_OFFSETS = [
+      { dx: -44, dy: -22 },
+      { dx: -46, dy: -10 },
+      { dx: -48, dy: 0 },
+      { dx: -46, dy: 14 }
+    ];
+    for (var pb = 0; pb < 4; pb++) {
+      var gPin = createSvgEl("g", { opacity: "0" });
+      var linePin = createSvgEl("line", {
+        stroke: "#22262e",
+        "stroke-width": "1.5",
+        "stroke-linecap": "round"
+      });
+      var circPin = createSvgEl("circle", {
+        r: "14",
+        fill: "#ffffff",
+        stroke: "#22262e",
+        "stroke-width": "1.8"
+      });
+      var txtPin = createSvgEl("text", {
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+        fill: "#1b1f26",
+        "font-size": "14",
+        "font-weight": "700"
+      });
+      txtPin.textContent = String(pb + 1);
+      gPin.appendChild(linePin);
+      gPin.appendChild(circPin);
+      gPin.appendChild(txtPin);
+      hudSvg.appendChild(gPin);
+      pinBadges.push({ g: gPin, line: linePin, circle: circPin, text: txtPin });
+    }
+
+    // Back View circled numbers ① ② ③ ④ (matching original Back image layout)
+    var backCircleAnchors = [
+      { y: 0.72, th: Math.PI + 0.62, dx: 18, dy: -16 }, // ① above right shoulder
+      { y: -0.09, th: Math.PI + 0.25, dx: 0, dy: 10 },  // ② below waist right of center
+      { y: -0.55, th: Math.PI + 0.65, dx: 20, dy: 10 }, // ③ right of hip line
+      { y: -0.71, th: Math.PI + 0.65, dx: 20, dy: 12 }  // ④ below ③
+    ];
+    var backCircles = [];
+    for (var bc = 0; bc < 4; bc++) {
+      var gBC = createSvgEl("g", { opacity: "0" });
+      var cBC = createSvgEl("circle", {
+        r: "15.5",
+        fill: "rgba(255,255,255,0.92)",
+        stroke: "#22252c",
+        "stroke-width": "1.8"
+      });
+      var tBC = createSvgEl("text", {
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+        fill: "#1b1e24",
+        "font-size": "15",
+        "font-weight": "600"
+      });
+      tBC.textContent = String(bc + 1);
+      gBC.appendChild(cBC);
+      gBC.appendChild(tBC);
+      hudSvg.appendChild(gBC);
+      backCircles.push({ g: gBC, circle: cBC, text: tBC });
+    }
+
+    // Broken center-back junction dashed diagnostic circles
+    var brokenCircles = [];
+    for (var dc = 0; dc < 4; dc++) {
+      var cDash = createSvgEl("circle", {
+        r: "24",
+        fill: "rgba(216, 36, 36, 0.08)",
+        stroke: "#c92a2a",
+        "stroke-width": "2.2",
+        "stroke-dasharray": "5 4",
+        opacity: "0"
+      });
+      hudSvg.appendChild(cDash);
+      brokenCircles.push(cDash);
+    }
+
+    var _projVec = new THREE.Vector3();
+    var _projLocal = { x: 0, y: 0, z: 0 };
+
+    function projectRigLocalToScreen(rigGroup, lx, ly, lz, outScreen) {
+      _projVec.set(lx, ly, lz);
+      _projVec.applyMatrix4(rigGroup.matrixWorld);
+      _projVec.project(camera);
+      outScreen.x = (_projVec.x * 0.5 + 0.5) * window.innerWidth;
+      outScreen.y = (-_projVec.y * 0.5 + 0.5) * window.innerHeight;
+    }
+
+    var _scrTmp = { x: 0, y: 0 };
+    var _scrHead = { x: 0, y: 0 };
+
+    // =========================================================================
+    // 10. PURE DETERMINISTIC TIMELINE EVALUATOR (0s -> 72s)
+    // =========================================================================
+    var cfgA = {
+      neckAlpha: 1,
+      centerFrontAlpha: 1,
+      centerBackAlpha: 0,
+      rightPrincessAlpha: 0,
+      sideVertAlpha: 0,
+      neckSlopeAlpha: 0,
+      cornerAlpha: 0,
+      eqAlpha: 0,
+      horizAlphas: [0, 1, 0, 1],
+      crookFactor: 0,
+      backMismatch: 0,
+      pinSlides: [0, 0, 0, 0],
+      pinVisible: [0, 0, 0, 0]
+    };
+
+    var cfgB = {
+      neckAlpha: 0,
+      centerFrontAlpha: 0,
+      centerBackAlpha: 0,
+      rightPrincessAlpha: 0,
+      sideVertAlpha: 0,
+      neckSlopeAlpha: 0,
+      cornerAlpha: 0,
+      eqAlpha: 0,
+      horizAlphas: [0, 0, 0, 0],
+      crookFactor: 0,
+      backMismatch: 0,
+      pinSlides: [0, 0, 0, 0],
+      pinVisible: [0, 0, 0, 0]
+    };
+
+    var _rightVecX = 1;
+    var _rightVecZ = 0;
+
+    function renderAtTime(rawTime) {
+      var t = ((rawTime % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+      // -----------------------------------------------------------------------
+      // A. CAMERA BASE AZIMUTH + TURNTABLE SWAY + SIDE-BY-SIDE SPLIT
+      // -----------------------------------------------------------------------
+      // Orbit progression: Front (0) -> Side (-PI/2) -> Back (-PI) -> Front (-2*PI)
+      var baseAz = 0;
+      if (t >= 11.0 && t < 13.8) {
+        baseAz = lerp(0, -Math.PI * 0.5, easeInOutCubic((t - 11.0) / 2.8));
+      } else if (t >= 13.8 && t < 40.0) {
+        baseAz = -Math.PI * 0.5;
+      } else if (t >= 40.0 && t < 43.0) {
+        baseAz = lerp(-Math.PI * 0.5, -Math.PI, easeInOutCubic((t - 40.0) / 3.0));
+      } else if (t >= 43.0 && t < 68.5) {
+        baseAz = -Math.PI;
+      } else if (t >= 68.5) {
+        baseAz = lerp(-Math.PI, -Math.PI * 2, easeInOutCubic((t - 68.5) / 3.5));
+      }
+
+      // Gentle 3D inspection sway applied directly to mannequin Y rotation
+      var swayYaw = 0;
+      if (t >= 1.2 && t < 4.2) {
+        swayYaw = 0.16 * Math.sin(((t - 1.2) / 3.0) * Math.PI * 2);
+      } else if (t >= 6.2 && t < 11.0) {
+        swayYaw = 0.28 * Math.sin(((t - 6.2) / 4.8) * Math.PI * 2);
+      } else if (t >= 17.6 && t < 21.2) {
+        swayYaw = 0.22 * Math.sin(((t - 17.6) / 3.6) * Math.PI * 2);
+      } else if (t >= 24.4 && t < 29.0) {
+        swayYaw = 0.44 * Math.sin(((t - 24.4) / 4.6) * Math.PI * 2);
+      } else if (t >= 30.8 && t < 33.8) {
+        swayYaw = 0.20 * Math.sin(((t - 30.8) / 3.0) * Math.PI * 2);
+      } else if (t >= 35.4 && t < 38.4) {
+        swayYaw = 0.14 * Math.sin(((t - 35.4) / 3.0) * Math.PI * 2);
+      } else if (t >= 43.4 && t < 47.0) {
+        swayYaw = 0.18 * Math.sin(((t - 43.4) / 3.6) * Math.PI * 2);
+      } else if (t >= 48.4 && t < 51.6) {
+        swayYaw = 0.28 * Math.sin(((t - 48.4) / 3.2) * Math.PI * 2);
+      } else if (t >= 53.6 && t < 60.0) {
+        swayYaw = 0.22 * Math.sin(((t - 53.6) / 6.4) * Math.PI * 2);
+      } else if (t >= 61.8 && t < 66.8) {
+        swayYaw = 0.14 * Math.sin(((t - 61.8) / 5.0) * Math.PI * 2);
+      }
+
+      // Split factor (0 = single centered mannequin, 1 = dual side-by-side comparison)
+      var splitSide = 0;
+      if (t >= 33.8 && t < 40.0) {
+        if (t < 35.4) splitSide = easeInOutCubic((t - 33.8) / 1.6);
+        else if (t < 38.4) splitSide = 1;
+        else splitSide = 1 - easeInOutCubic((t - 38.4) / 1.6);
+      }
+      var splitBack = 0;
+      if (t >= 60.0 && t < 68.5) {
+        if (t < 61.8) splitBack = easeInOutCubic((t - 60.0) / 1.8);
+        else if (t < 66.8) splitBack = 1;
+        else splitBack = 1 - easeInOutCubic((t - 66.8) / 1.7);
+      }
+      var split = Math.max(splitSide, splitBack);
+
+      // Screen-right horizontal vector for current camera base azimuth: (cos(az), 0, -sin(az))
+      _rightVecX = Math.cos(baseAz);
+      _rightVecZ = -Math.sin(baseAz);
+
+      var sep = 0.68 * split;
+      rigA.group.position.set(-_rightVecX * sep, 0, -_rightVecZ * sep);
+      rigA.group.rotation.y = swayYaw;
+
+      if (split > 0.002) {
+        rigB.group.visible = true;
+        // Tuck subtly behind rigA during initial 4% overlap to prevent Z-fighting while fully opaque
+        var backNudge = split < 0.06 ? (1 - split / 0.06) * 0.02 : 0;
+        rigB.group.position.set(
+          _rightVecX * sep - Math.sin(baseAz) * backNudge,
+          0,
+          _rightVecZ * sep - Math.cos(baseAz) * backNudge
+        );
+        rigB.group.rotation.y = swayYaw;
+        var bScale = split < 0.08 ? lerp(0.985, 1.0, split / 0.08) : 1.0;
+        rigB.group.scale.setScalar(bScale);
+      } else {
+        rigB.group.visible = false;
+      }
+
+      // Adaptive camera distance so full finial-to-base mannequin(s) ALWAYS fit cleanly on any aspect
+      var aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+
+      var halfHeightPad = 1.57; // Total height 2.77 -> half 1.385 + generous top/bottom margin
+      var halfWidthPad = lerp(0.62, 1.36, split);
+      var distVert = halfHeightPad / TAN_HALF_FOV;
+      var distHoriz = halfWidthPad / (TAN_HALF_FOV * aspect);
+      var camDist = Math.max(distVert, distHoriz);
+
+      camera.position.set(
+        camDist * Math.sin(baseAz),
+        TARGET_Y + 0.14,
+        camDist * Math.cos(baseAz)
+      );
+      camera.lookAt(0, TARGET_Y, 0);
+
+      // -----------------------------------------------------------------------
+      // B. COMPUTE LINE, PIN & STATE WEIGHTS FOR RIG A (MAIN / LEFT COMPARISON)
+      // -----------------------------------------------------------------------
+      // Seamless boundary transitions for Act 1 <-> Act 3 loop
+      var act1Main = 0;
+      if (t < 11.0) act1Main = 1;
+      else if (t < 12.3) act1Main = 1 - smoothstep(11.0, 12.3, t);
+      else if (t >= 69.8) act1Main = smoothstep(69.8, 71.5, t);
+
+      var act1Horiz = 0;
+      if (t < 4.2) act1Horiz = 1;
+      else if (t < 6.2) act1Horiz = 1 - smoothstep(4.2, 6.2, t);
+      else if (t >= 70.0) act1Horiz = smoothstep(70.0, 71.6, t);
+
+      // Act 2 weights (Side Profile)
+      var sideBase = windowFade(t, 12.2, 13.6, 39.2, 41.2);
+      var sideAnnot = windowFade(t, 12.2, 13.6, 22.3, 24.3);
+
+      // Act 3 weights (Back View)
+      var backBase = windowFade(t, 41.0, 42.6, 69.2, 70.8);
+      var backEqAndCircles = windowFade(t, 41.6, 42.8, 47.0, 48.3);
+
+      // Crooked Side Lines factor on rigA
+      var crookA = 0;
+      if (t >= 29.0 && t < 38.4) {
+        crookA = smoothstep(29.0, 30.8, t);
+      } else if (t >= 38.4 && t < 40.0) {
+        crookA = 1 - smoothstep(38.4, 40.0, t);
+      }
+
+      // Disconnected/Flying Back Lines factor on rigA
+      var backMismatchA = 0;
+      if (t >= 51.6 && t < 66.8) {
+        backMismatchA = smoothstep(51.6, 53.6, t);
+      } else if (t >= 66.8 && t < 68.5) {
+        backMismatchA = 1 - smoothstep(66.8, 68.5, t);
+      }
+
+      // Combine cleanly across act boundaries
+      cfgA.neckAlpha = Math.max(act1Main, backBase);
+      cfgA.centerFrontAlpha = act1Main;
+      cfgA.centerBackAlpha = backBase;
+      cfgA.rightPrincessAlpha = backBase;
+      cfgA.sideVertAlpha = sideAnnot;
+      cfgA.neckSlopeAlpha = sideAnnot;
+      cfgA.cornerAlpha = sideAnnot;
+      cfgA.eqAlpha = backEqAndCircles;
+
+      var hBust = Math.max(sideBase, backBase);
+      var hWaist = Math.max(act1Horiz, sideBase, backBase);
+      var hHighHip = Math.max(sideBase, backBase);
+      var hHip = Math.max(act1Horiz, sideBase, backBase);
+      cfgA.horizAlphas[0] = hBust;
+      cfgA.horizAlphas[1] = hWaist;
+      cfgA.horizAlphas[2] = hHighHip;
+      cfgA.horizAlphas[3] = hHip;
+
+      cfgA.crookFactor = crookA;
+      cfgA.backMismatch = backMismatchA;
+
+      // 4 Side-View 3D Pins sequential insert (13.8..17.6) & pluck out (21.2..22.8)
+      var pinBadgeOpacities = [0, 0, 0, 0];
+      for (var pi = 0; pi < 4; pi++) {
+        var insStart = 13.8 + pi * 0.72;
+        var insEnd = insStart + 0.95;
+        var remStart = 21.2 + pi * 0.14;
+        var remEnd = remStart + 1.15;
+
+        if (t < insStart || t > remEnd) {
+          cfgA.pinVisible[pi] = 0;
+          cfgA.pinSlides[pi] = 0.24;
+          pinBadgeOpacities[pi] = 0;
+        } else if (t < insEnd) {
+          var pIn = easeOutCubic((t - insStart) / (insEnd - insStart));
+          cfgA.pinVisible[pi] = smoothstep(insStart, insStart + 0.22, t);
+          cfgA.pinSlides[pi] = lerp(0.24, 0.0, pIn);
+          pinBadgeOpacities[pi] = smoothstep(insStart + 0.35, insEnd, t);
+        } else if (t <= remStart) {
+          cfgA.pinVisible[pi] = 1;
+          cfgA.pinSlides[pi] = 0.0;
+          pinBadgeOpacities[pi] = 1;
+        } else {
+          var pOut = easeInOutCubic((t - remStart) / (remEnd - remStart));
+          cfgA.pinVisible[pi] = 1 - smoothstep(remStart + 0.45, remEnd, t);
+          cfgA.pinSlides[pi] = lerp(0.0, 0.26, pOut);
+          pinBadgeOpacities[pi] = 1 - smoothstep(remStart, remStart + 0.55, t);
+        }
+      }
+
+      updateRig(rigA, cfgA);
+
+      // -----------------------------------------------------------------------
+      // C. RIG B CONFIGURATION (CLEAN CORRECT RIGHT MANNEQUIN IN COMPARISONS)
+      // -----------------------------------------------------------------------
+      if (rigB.group.visible) {
+        if (splitSide > 0.001) {
+          cfgB.neckAlpha = 0;
+          cfgB.centerFrontAlpha = 0;
+          cfgB.centerBackAlpha = 0;
+          cfgB.rightPrincessAlpha = 0;
+          cfgB.sideVertAlpha = 0;
+          cfgB.neckSlopeAlpha = 0;
+          cfgB.cornerAlpha = 0;
+          cfgB.eqAlpha = 0;
+          cfgB.horizAlphas[0] = 1;
+          cfgB.horizAlphas[1] = 1;
+          cfgB.horizAlphas[2] = 1;
+          cfgB.horizAlphas[3] = 1;
+          cfgB.crookFactor = 0;
+          cfgB.backMismatch = 0;
+        } else {
+          cfgB.neckAlpha = 1;
+          cfgB.centerFrontAlpha = 0;
+          cfgB.centerBackAlpha = 1;
+          cfgB.rightPrincessAlpha = 1;
+          cfgB.sideVertAlpha = 0;
+          cfgB.neckSlopeAlpha = 0;
+          cfgB.cornerAlpha = 0;
+          cfgB.eqAlpha = 0;
+          cfgB.horizAlphas[0] = 1;
+          cfgB.horizAlphas[1] = 1;
+          cfgB.horizAlphas[2] = 1;
+          cfgB.horizAlphas[3] = 1;
+          cfgB.crookFactor = 0;
+          cfgB.backMismatch = 0;
+        }
+        updateRig(rigB, cfgB);
+      }
+
+      // -----------------------------------------------------------------------
+      // D. RENDER 3D SCENE & SYNC 2D TRACKED VECTOR BADGES
+      // -----------------------------------------------------------------------
+      rigA.group.updateMatrixWorld(true);
+      if (rigB.group.visible) rigB.group.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+
+      renderer.render(scene, camera);
+
+      // 1. Update Side View Pin Badges (1..4)
+      for (var bi = 0; bi < 4; bi++) {
+        var badge = pinBadges[bi];
+        var bAlpha = pinBadgeOpacities[bi];
+        if (bAlpha <= 0.01 || !rigA.pins[bi].mesh.visible) {
+          badge.g.setAttribute("opacity", "0");
+        } else {
+          var pm = rigA.pins[bi];
+          // Pin head center in rigA local coords
+          var hx = pm.mesh.position.x + pm.dir.x * 0.118;
+          var hy = pm.mesh.position.y + pm.dir.y * 0.118;
+          var hz = pm.mesh.position.z + pm.dir.z * 0.118;
+          projectRigLocalToScreen(rigA.group, hx, hy, hz, _scrHead);
+
+          var off = PIN_BADGE_OFFSETS[bi];
+          var bx = _scrHead.x + off.dx;
+          var by = _scrHead.y + off.dy;
+
+          badge.line.setAttribute("x1", _scrHead.x.toFixed(1));
+          badge.line.setAttribute("y1", _scrHead.y.toFixed(1));
+          badge.line.setAttribute("x2", bx.toFixed(1));
+          badge.line.setAttribute("y2", by.toFixed(1));
+          badge.circle.setAttribute("cx", bx.toFixed(1));
+          badge.circle.setAttribute("cy", by.toFixed(1));
+          badge.text.setAttribute("x", bx.toFixed(1));
+          badge.text.setAttribute("y", by.toFixed(1));
+          badge.g.setAttribute("opacity", bAlpha.toFixed(3));
+        }
+      }
+
+      // 2. Update Back View Circled Numbers ①②③④
+      for (var ci2 = 0; ci2 < 4; ci2++) {
+        var bCirc = backCircles[ci2];
+        if (backEqAndCircles <= 0.01) {
+          bCirc.g.setAttribute("opacity", "0");
+        } else {
+          var anc = backCircleAnchors[ci2];
+          evalTorsoPoint(anc.y, anc.th, _projLocal);
+          projectRigLocalToScreen(rigA.group, _projLocal.x, _projLocal.y, _projLocal.z, _scrTmp);
+          var cx = _scrTmp.x + anc.dx;
+          var cy = _scrTmp.y + anc.dy;
+          bCirc.circle.setAttribute("cx", cx.toFixed(1));
+          bCirc.circle.setAttribute("cy", cy.toFixed(1));
+          bCirc.text.setAttribute("x", cx.toFixed(1));
+          bCirc.text.setAttribute("y", cy.toFixed(1));
+          bCirc.g.setAttribute("opacity", backEqAndCircles.toFixed(3));
+        }
+      }
+
+      // 3. Update Broken Center-Back Diagnostic Dashed Circles (53.6s -> 57.8s)
+      var brokenPulseAlpha = windowFade(t, 53.6, 54.4, 56.8, 57.8);
+      for (var di = 0; di < 4; di++) {
+        var dCirc = brokenCircles[di];
+        if (brokenPulseAlpha <= 0.01) {
+          dCirc.setAttribute("opacity", "0");
+        } else {
+          evalTorsoPoint(LEVEL_YS[di], Math.PI, _projLocal);
+          projectRigLocalToScreen(rigA.group, _projLocal.x, _projLocal.y, _projLocal.z, _scrTmp);
+          var pulseR = 23 + Math.sin((t - 53.6) * 4.2) * 2.2;
+          dCirc.setAttribute("cx", _scrTmp.x.toFixed(1));
+          dCirc.setAttribute("cy", _scrTmp.y.toFixed(1));
+          dCirc.setAttribute("r", pulseR.toFixed(1));
+          dCirc.setAttribute("opacity", brokenPulseAlpha.toFixed(3));
+        }
+      }
+    }
+
+    // =========================================================================
+    // 11. PLAYBACK ENGINE, HOVER SCRUBBER & DETERMINISTIC RENDER HOOK
+    // =========================================================================
+    var isPlaying = true;
+    var currentTime = 0;
+    var lastFrameMs = performance.now();
+
+    var scrubEl = document.getElementById("scrub");
+    var playBtn = document.getElementById("play-btn");
+    var timeReadout = document.getElementById("time-readout");
+    var controlsZone = document.getElementById("controls-zone");
+
+    function formatClock(sec) {
+      var s = Math.max(0, Math.floor(sec));
+      var mm = String(Math.floor(s / 60)).padStart(2, "0");
+      var ss = String(s % 60).padStart(2, "0");
+      return mm + ":" + ss;
+    }
+
+    function updatePlayButtonIcon() {
+      if (isPlaying) {
+        playBtn.innerHTML =
+          '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">' +
+          '<rect x="2" y="1.5" width="2.8" height="9" rx="0.8"/>' +
+          '<rect x="7.2" y="1.5" width="2.8" height="9" rx="0.8"/>' +
+          '</svg>';
+      } else {
+        playBtn.innerHTML =
+          '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">' +
+          '<path d="M3 1.8L10.2 6L3 10.2V1.8Z"/>' +
+          '</svg>';
+      }
+    }
+
+    function syncControlsUI() {
+      scrubEl.value = currentTime.toFixed(2);
+      timeReadout.textContent = formatClock(currentTime) + " / " + formatClock(TOTAL_DURATION);
+    }
+
+    function handleResize() {
+      var w = window.innerWidth;
+      var h = window.innerHeight;
+      renderer.setSize(w, h, false);
+      renderAtTime(currentTime);
+    }
+
+    window.addEventListener("resize", handleResize);
+
+    playBtn.addEventListener("click", function () {
+      isPlaying = !isPlaying;
+      lastFrameMs = performance.now();
+      updatePlayButtonIcon();
+    });
+
+    var isScrubbing = false;
+    scrubEl.addEventListener("input", function () {
+      isScrubbing = true;
+      currentTime = parseFloat(scrubEl.value) || 0;
+      syncControlsUI();
+      renderAtTime(currentTime);
+    });
+    scrubEl.addEventListener("change", function () {
+      isScrubbing = false;
+      lastFrameMs = performance.now();
+    });
+
+    var hideTimer = null;
+    window.addEventListener("keydown", function (e) {
+      if (e.code === "Space") {
+        e.preventDefault();
+        isPlaying = !isPlaying;
+        lastFrameMs = performance.now();
+        updatePlayButtonIcon();
+        controlsZone.classList.add("active");
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(function () {
+          controlsZone.classList.remove("active");
+        }, 1600);
+      } else if (e.code === "ArrowRight") {
+        currentTime = (currentTime + 2.0) % TOTAL_DURATION;
+        syncControlsUI();
+        renderAtTime(currentTime);
+      } else if (e.code === "ArrowLeft") {
+        currentTime = (currentTime - 2.0 + TOTAL_DURATION) % TOTAL_DURATION;
+        syncControlsUI();
+        renderAtTime(currentTime);
+      }
+    });
+
+    // Deterministic Video Export Hook
+    window.__lectureTimeline = {
+      duration: TOTAL_DURATION,
+      setTime: function (sec) {
+        isPlaying = false;
+        updatePlayButtonIcon();
+        currentTime = ((sec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+        syncControlsUI();
+        renderAtTime(currentTime);
+      },
+      play: function () {
+        isPlaying = true;
+        lastFrameMs = performance.now();
+        updatePlayButtonIcon();
+      },
+      pause: function () {
+        isPlaying = false;
+        updatePlayButtonIcon();
+      },
+      getState: function () {
+        return {
+          time: currentTime,
+          duration: TOTAL_DURATION,
+          playing: isPlaying
+        };
+      }
+    };
+
+    function tick(nowMs) {
+      requestAnimationFrame(tick);
+      if (isPlaying && !isScrubbing) {
+        var dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) / 1000));
+        currentTime = (currentTime + dt) % TOTAL_DURATION;
+        syncControlsUI();
+        renderAtTime(currentTime);
+      }
+      lastFrameMs = nowMs;
+    }
+
+    updatePlayButtonIcon();
+    handleResize();
+    syncControlsUI();
+    renderAtTime(0);
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>
