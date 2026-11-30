@@ -4,6 +4,11 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.Configuration
+import android.app.AlertDialog
 import android.view.*
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.*
@@ -26,6 +31,13 @@ class MainActivity:Activity() {
     private lateinit var panelPicker:Spinner
     private lateinit var showSet:Switch
     private lateinit var patternMetrics:TextView
+    private lateinit var preview:PatternPreview
+    private lateinit var pieceTitle:TextView
+    private val ink=Color.rgb(28,43,40)
+    private val accent=Color.rgb(22,102,88)
+    private val muted=Color.rgb(92,109,105)
+    private val background=Color.rgb(244,246,245)
+    private val border=Color.rgb(216,225,221)
     private lateinit var reference:Switch
     private lateinit var compare:Switch
     private lateinit var visible:Switch
@@ -47,10 +59,10 @@ class MainActivity:Activity() {
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor=Color.rgb(24,35,31)
-        window.navigationBarColor=Color.rgb(24,35,31)
-        window.decorView.systemUiVisibility=0
-        val root=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(249,247,242));setPadding(dp(14),dp(10),dp(14),dp(8))}
+        window.statusBarColor=background
+        window.navigationBarColor=background
+        window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val root=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setBackgroundColor(background);setPadding(dp(12),dp(8),dp(12),dp(8))}
         setContentView(root)
         // Respect status/navigation bar insets on Android 15's edge-to-edge layout.
         root.setOnApplyWindowInsetsListener { v,insets->
@@ -58,31 +70,41 @@ class MainActivity:Activity() {
             v.setPadding(dp(14),dp(10)+insets.systemWindowInsetTop,dp(14),dp(8)+insets.systemWindowInsetBottom)
             insets
         }
-        root.addView(text("MERSEL  /  STUDIO",24,true))
-        status=text("Preparing 3D workspace…",13,false)
+        val header=row().apply{gravity=Gravity.CENTER_VERTICAL}
+        header.addView(text("Mersel Studio",22,true),LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(text("DRAPING LAB",10,true).apply{setTextColor(accent);letterSpacing=.12f})
+        root.addView(header)
+        status=text("Preparing 3D workspace…",11,false).apply{setTextColor(muted)}
         root.addView(status)
         lessonPicker=spinner(Lesson.entries.map{it.label})
-        root.addView(lessonPicker)
+        lessonPicker.contentDescription="Choose lesson"
+        root.addView(lessonPicker,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
+        val landscape=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
+        val workspace=LinearLayout(this).apply{orientation=if(landscape)LinearLayout.HORIZONTAL else LinearLayout.VERTICAL}
+        root.addView(workspace,LinearLayout.LayoutParams(-1,0,1f))
+        val stage=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        workspace.addView(stage,if(landscape)LinearLayout.LayoutParams(0,-1,1.65f).apply{marginEnd=dp(10)} else LinearLayout.LayoutParams(-1,0,1.65f))
         surface=SurfaceView(this)
-        root.addView(surface,LinearLayout.LayoutParams(-1,0,1f))
-        val cameraBar=row()
+        surface.contentDescription="Interactive 3D mannequin. Drag to rotate, pinch to zoom, tap to select."
+        stage.addView(surface,LinearLayout.LayoutParams(-1,0,1f))
+        val cameraBar=row().apply{setPadding(0,dp(4),0,dp(4))}
         listOf("Front" to 0.0,"Side" to -PI/2,"Back" to PI).forEach{(s,a)->button(cameraBar,s){renderer?.reset(a)}}
         button(cameraBar,"Reset"){renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)}
-        root.addView(cameraBar)
-        val scroll=ScrollView(this).apply{isFillViewport=false}
-        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        stage.addView(cameraBar)
+        val scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false;background=rounded(Color.WHITE,16,border);clipToPadding=false}
+        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(12))}
         scroll.addView(controls)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,dp(220)))
-        info=text("",14,false);controls.addView(info)
+        workspace.addView(scroll,if(landscape)LinearLayout.LayoutParams(0,-1,1f) else LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(4)})
+        info=text("",12,false).apply{setTextColor(muted)};controls.addView(info)
         editGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(editGroup)
         val switches=row()
-        reference=Switch(this).apply{text="Reference"}
-        compare=Switch(this).apply{text="Compare"}
+        reference=studioSwitch("Reference")
+        compare=studioSwitch("Compare")
         switches.addView(reference,LinearLayout.LayoutParams(0,-2,1f))
         switches.addView(compare,LinearLayout.LayoutParams(0,-2,1f))
         editGroup.addView(switches)
         bandPicker=spinner(Form.names);editGroup.addView(bandPicker)
-        visible=Switch(this).apply{text="Show selected line"};editGroup.addView(visible)
+        visible=studioSwitch("Show selected line");editGroup.addView(visible)
         tilt=slider(editGroup,"Tilt",200){p->edit{it.copy(tilt=(p-100)/100f)}}
         gap=slider(editGroup,"Center separation",100){p->edit{it.copy(gap=p/100f)}}
         raise=slider(editGroup,"Height / displacement",200){p->edit{it.copy(raise=(p-100)/100f)}}
@@ -92,15 +114,25 @@ class MainActivity:Activity() {
         button(presets,"Focus line"){renderer?.focusBand(state.selected)}
         editGroup.addView(presets)
         paperGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(paperGroup)
-        panelPicker=spinner(panels.map{it.title});paperGroup.addView(panelPicker)
-        showSet=Switch(this).apply{text="Show matching pieces"}
-        paperGroup.addView(showSet)
-        patternMetrics=text("",12,false);paperGroup.addView(patternMetrics)
+        pieceTitle=text("Pattern piece",16,true)
+        paperGroup.addView(pieceTitle)
+        panelPicker=spinner(panels.map{it.title});panelPicker.contentDescription="Choose pattern piece";paperGroup.addView(panelPicker)
         unfold=slider(paperGroup,"Wrapped ↔ flat paper",100){p->apply(state.withUnfold(p/100f))}
         val paperButtons=row()
         button(paperButtons,"Unfold"){animatePaper(1f)}
         button(paperButtons,"Drape"){animatePaper(0f)}
         paperGroup.addView(paperButtons)
+        val inspectRow=row()
+        button(inspectRow,"Inspect pattern"){openPatternInspector()}
+        button(inspectRow,"Focus piece"){renderer?.focusPanel(state.panel)}
+        paperGroup.addView(inspectRow)
+        preview=PatternPreview(this).apply {
+            contentDescription="Selected flat pattern preview. Tap to open drafting inspector."
+            isClickable=true;isFocusable=true
+            setOnClickListener{openPatternInspector()}
+        }
+        paperGroup.addView(preview,LinearLayout.LayoutParams(-1,dp(128)).apply{topMargin=dp(8);bottomMargin=dp(4)})
+        paperGroup.addView(showSet)
         val groupButtons=row()
         button(groupButtons,"Flatten set"){animateSet(1f)}
         button(groupButtons,"Wrap set"){animateSet(0f)}
@@ -110,16 +142,18 @@ class MainActivity:Activity() {
         button(inspectButtons,"2D board"){animator?.cancel();commit(state.unfoldSet(1f).copy(boardOnly=true));renderer?.reset(panels[state.panel].boardAngle)}
         button(inspectButtons,"3D form"){animator?.cancel();commit(state.copy(boardOnly=false));renderer?.reset(panels[state.panel].boardAngle)}
         paperGroup.addView(inspectButtons)
+        patternMetrics=text("",12,false).apply{setTextColor(muted)};paperGroup.addView(patternMetrics)
         showSet.setOnCheckedChangeListener{_,v->if(!syncing){
             val next=state.copy(showSet=v)
             commit(if(next.boardOnly)next.unfoldSet(1f) else next)
+            if(next.boardOnly)renderer?.reset(panels[next.panel].boardAngle)
         }}
         val history=row();button(history,"Undo"){if(undo.isNotEmpty()){redo.addLast(state);apply(undo.removeLast())}}
         button(history,"Redo"){if(redo.isNotEmpty()){undo.addLast(state);apply(redo.removeLast())}}
         controls.addView(history)
-        listen(lessonPicker){i->val l=Lesson.entries[i];commit(state.copy(lesson=l,reference=false,compare=false,boardOnly=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}
+        listen(lessonPicker){i->val l=Lesson.entries[i];if(l!=state.lesson){animator?.cancel();commit(state.copy(lesson=l,reference=false,compare=false,boardOnly=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}}
         listen(bandPicker){i->apply(state.copy(selected=i))}
-        listen(panelPicker){i->if(i!=state.panel){animator?.cancel();commit(state.copy(panel=i,boardOnly=false));renderer?.reset(panels[i].middle)}}
+        listen(panelPicker){i->if(i!=state.panel){animator?.cancel();val next=state.copy(panel=i);commit(if(next.boardOnly)next.unfoldSet(1f) else next);renderer?.reset(panels[i].boardAngle)}}
         reference.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(reference=v))}
         compare.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(compare=v))}
         visible.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.edit{it.copy(visible=v)})}
@@ -137,29 +171,72 @@ class MainActivity:Activity() {
                         renderer?.apply(state)
                         sync()
                         renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)
-                        status.text="Interactive 3D • drag to rotate • pinch to zoom"
+                        status.text="Interactive 3D · drag, pinch or tap a piece"
                     }catch(e:Exception){status.text="3D initialization failed: "+(e.message?:e.javaClass.simpleName)}
                 }
             }catch(e:Exception){runOnUiThread{if(!closed)status.text="Geometry failed: "+e.message}}
         }
     }
     private fun dp(n:Int)=(n*resources.displayMetrics.density).roundToInt()
+    private fun rounded(fill:Int,radius:Int,stroke:Int=Color.TRANSPARENT)=GradientDrawable().apply{
+        setColor(fill);cornerRadius=dp(radius).toFloat()
+        if(stroke!=Color.TRANSPARENT)setStroke(dp(1),stroke)
+    }
     private fun text(s:String,size:Int,bold:Boolean)=TextView(this).apply{
-        text=s;textSize=size.toFloat();setTextColor(Color.rgb(30,48,41));if(bold)setTypeface(typeface,android.graphics.Typeface.BOLD)
-        setPadding(0,dp(4),0,dp(4))
+        text=s;textSize=size.toFloat();setTextColor(ink)
+        typeface=android.graphics.Typeface.create(if(bold)"sans-serif-medium" else "sans-serif",android.graphics.Typeface.NORMAL)
+        setPadding(0,dp(3),0,dp(3))
     }
-    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
     private fun button(row:LinearLayout,label:String,action:()->Unit){
-        row.addView(Button(this).apply{text=label;isAllCaps=false;textSize=12f;setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(46),1f))
+        val primary=label in setOf("Unfold","Inspect pattern","Correct")
+        val fill=if(primary)accent else Color.rgb(237,243,240)
+        row.addView(Button(this).apply{
+            text=label;isAllCaps=false;textSize=12f;setTextColor(if(primary)Color.WHITE else ink)
+            typeface=android.graphics.Typeface.create("sans-serif-medium",0)
+            stateListAnimator=null;elevation=0f;minWidth=0;minimumWidth=0;minHeight=0
+            setPadding(dp(4),0,dp(4),0)
+            background=RippleDrawable(ColorStateList.valueOf(0x22666666),rounded(fill,12),null)
+            setOnClickListener{action()}
+        },LinearLayout.LayoutParams(0,dp(44),1f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
     }
-    private fun spinner(items:List<String>)=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);minimumHeight=dp(44)}
+    private fun studioSwitch(label:String)=Switch(this).apply{
+        text=label;textSize=13f;setTextColor(ink);minHeight=dp(44)
+        val states=arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf())
+        thumbTintList=ColorStateList(states,intArrayOf(accent,Color.WHITE))
+        trackTintList=ColorStateList(states,intArrayOf(Color.rgb(155,202,190),border))
+    }
+    private fun spinner(items:List<String>)=Spinner(this).apply{
+        adapter=object:ArrayAdapter<String>(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items){
+            override fun getView(position:Int,convertView:View?,parent:ViewGroup):View =
+                (super.getView(position,convertView,parent) as TextView).apply{
+                    textSize=14f;setTextColor(ink);setPadding(dp(10),dp(6),dp(8),dp(6))
+                }
+        }
+        minimumHeight=dp(44);backgroundTintList=ColorStateList.valueOf(accent)
+    }
+    private fun openPatternInspector(){
+        if(renderer==null)return
+        val panel=panels[state.panel]
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(4),dp(16),dp(12))}
+        content.addView(text(panel.set+" · Flat drafting view",13,true))
+        content.addView(text("Pinch to zoom · drag to pan · double-tap to reset",12,false).apply{setTextColor(muted)})
+        val drawing=PatternPreview(this,true).apply{showPanel(panel)}
+        content.addView(drawing,LinearLayout.LayoutParams(-1,dp(360)))
+        content.addView(text("Teal outline  ·  Red construction lines  ·  Violet grainline",12,false))
+        content.addView(text("Illustrative geometry; not a validated cutting template.",11,false).apply{setTextColor(muted)})
+        AlertDialog.Builder(this).setTitle(panel.title).setView(content).setPositiveButton("Done",null)
+            .setNeutralButton("View on 2D board"){_,_->
+                animator?.cancel();commit(state.unfoldSet(1f).copy(boardOnly=true));renderer?.reset(panel.boardAngle)
+            }.show()
+    }
     private fun listen(s:Spinner,change:(Int)->Unit){s.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
         override fun onNothingSelected(p:android.widget.AdapterView<*>?){}
         override fun onItemSelected(p:android.widget.AdapterView<*>?,v:View?,pos:Int,id:Long){if(!syncing)change(pos)}
     }}
     private fun slider(parent:LinearLayout,title:String,max:Int,change:(Int)->Unit):SeekBar {
         parent.addView(text(title,13,true))
-        val bar=SeekBar(this).apply{this.max=max;contentDescription=title}
+        val bar=SeekBar(this).apply{this.max=max;contentDescription=title;progressTintList=ColorStateList.valueOf(accent);thumbTintList=ColorStateList.valueOf(accent);progressBackgroundTintList=ColorStateList.valueOf(border);minimumHeight=dp(36)}
         bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
             override fun onProgressChanged(s:SeekBar?,p:Int,fromUser:Boolean){if(fromUser&&!syncing)change(p)}
             override fun onStartTrackingTouch(s:SeekBar?){remember();animator?.cancel()}
@@ -186,6 +263,8 @@ class MainActivity:Activity() {
         showSet.isChecked=state.showSet
         if(state.lesson==Lesson.PATTERN && renderer!=null) {
             val p=panels[state.panel];val l=p.layout
+            pieceTitle.text=p.title
+            preview.showPanel(p)
             patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nArea change: %+.1f%% · worst seam: %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,100*(l.flatArea/l.wrappedArea-1),100*l.seamErrors.maxOf{kotlin.math.abs(it)},l.width,l.height)
         }
         val p=state.lesson==Lesson.PATTERN
@@ -196,7 +275,7 @@ class MainActivity:Activity() {
             Lesson.FRONT->"Neckline and center front. Reference restores waist and hip lines."
             Lesson.SIDE->"Inspect the level tapes. Reference shows the anchored pins and side seam."
             Lesson.BACK->"Compare meeting and disconnected tape endpoints. Select a level to edit."
-            Lesson.PATTERN->"Tap a paper piece or choose it below. Flatten independently or as a set. Reported distortion is measured; not a validated cutting pattern."
+            Lesson.PATTERN->"Tap a piece in the scene to select it. Inspect its flat design below."
         }
         syncing=false
     }
@@ -230,7 +309,7 @@ class MainActivity:Activity() {
         val gesture=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent)=true
             override fun onSingleTapConfirmed(e:MotionEvent):Boolean{renderer?.pick(e.x,e.y);return true}
-            override fun onDoubleTap(e:MotionEvent):Boolean{renderer?.focusBand(state.selected);return true}
+            override fun onDoubleTap(e:MotionEvent):Boolean{if(state.lesson==Lesson.PATTERN)renderer?.focusPanel(state.panel) else renderer?.focusBand(state.selected);return true}
             override fun onScroll(e1:MotionEvent?,e2:MotionEvent,dx:Float,dy:Float):Boolean{
                 if(!scale.isInProgress&&e2.pointerCount==1)renderer?.orbit(-dx*.008,dy*.006)
                 return true
