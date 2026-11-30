@@ -37,7 +37,10 @@ object Form {
         val t=(y-b[0])/(c[0]-b[0])
         return DoubleArray(3) { j ->
             val k=j+1
-            .5*(2*b[k]+(-a[k]+c[k])*t+(2*a[k]-5*b[k]+4*c[k]-d[k])*t*t+(-a[k]+3*b[k]-3*c[k]+d[k])*t*t*t)
+            val span=c[0]-b[0]
+            val m0=(c[k]-a[k])/(c[0]-a[0])*span
+            val m1=(d[k]-b[k])/(d[0]-b[0])*span
+            (2*t*t*t-3*t*t+1)*b[k]+(t*t*t-2*t*t+t)*m0+(-2*t*t*t+3*t*t)*c[k]+(t*t*t-t*t)*m1
         }
     }
     private fun g(x: Double)=exp(-x*x)
@@ -47,12 +50,11 @@ object Form {
         val a=abs(atan2(s,c)); val b=PI-a
         var z=zc+rz*c
         if(c>0) {
-            z+=.072*g((y-.345)/.125)*g((a-.43)/.285)*(1-.52*g(a/.16))
+            z+=.072*g((y-.345)/.125)*g((a-.43)/.285)*(1-.52*g(a/.16))*smooth(c/.25)
             z+=.018*g((y+.39)/.18)*c.pow(1.8)
         } else {
-            z-=.048*g((y+.50)/.17)*g((b-.42)/.38)
-            z+=.020*g((y-.02)/.12)*g(b/.45)
-            z-=.020*g((y-.44)/.14)*g((b-.52)/.34)
+            val blend=smooth(-c/.25)
+            z+=blend*(-.048*g((y+.50)/.17)*g((b-.42)/.38)+.020*g((y-.02)/.12)*g(b/.45)-.020*g((y-.44)/.14)*g((b-.52)/.34))
         }
         return V(rx*(1-.045*g((y-.52)/.14)*s.pow(4))*s,y,z)
     }
@@ -104,6 +106,18 @@ fun grid(nx: Int, ny: Int, sample:(Double,Double)->V, normals:((Double,Double)->
     return Mesh(p,n,idx)
 }
 fun torso()=grid(96,104,{u,v->Form.point(Form.low+(Form.high-Form.low)*v,u*2*PI)},{u,v->Form.normal(Form.low+(Form.high-Form.low)*v,u*2*PI)})
+/** Close the exact elliptical perimeter instead of leaving an exposed circular gap. */
+fun torsoCap(y:Double,top:Boolean):Mesh {
+    val count=96
+    val n=V(0.0,if(top) 1.0 else -1.0,0.0)
+    val p=listOf(V(0.0,y,Form.profile(y)[2]))+List(count){Form.point(y,it*2*PI/count)}
+    val indices=IntArray(count*3)
+    for(i in 0 until count) {
+        val a=i+1;val b=(i+1)%count+1
+        indices[3*i]=0;indices[3*i+1]=if(top) a else b;indices[3*i+2]=if(top) b else a
+    }
+    return Mesh(p,List(p.size){n},indices)
+}
 /** A narrow round ribbon (closed cross section) gives a pickable 3D line. */
 fun tube(samples: Int, radius: Double, path:(Double)->V): Mesh {
     require(samples>=2 && radius.isFinite() && radius>0.0)
@@ -165,7 +179,8 @@ data class Panel(
         return a+(b-a)*u
     }
     fun height(u:Double,v:Double):Double {
-        val t=top-(if(shoulder) .15*sin(u*PI*.5).pow(4) else 0.0)
+        val q=if(end==0.0||end==PI) 1-u else u
+        val t=top-(if(shoulder) .15*sin(q*PI*.5).pow(4) else 0.0)
         return bottom+(t-bottom)*v
     }
     val middle get()=boardAngle
@@ -176,9 +191,20 @@ data class Panel(
         return Form.surface(y,theta(u,y),lift)
     }
     val layout:PatternLayout by lazy { PatternLayout.solve(this) }
+    val flatOffset:Double by lazy {
+        val group=panels.filter{it.set==set}.sortedBy{it.boardX}
+        val gap=.09
+        val total=group.sumOf{it.layout.width}+gap*(group.size-1)
+        var x=-total/2
+        for(piece in group) {
+            if(piece.id==id)break
+            x+=piece.layout.width+gap
+        }
+        x+layout.width/2
+    }
     fun flat(u:Double,v:Double,lift:Double=0.0):V {
         val q=layout.sample(u,v)
-        return radial*(.90+lift)+across*(q.x+boardX)+V(0.0,q.y,0.0)
+        return radial*(.90+lift)+across*(q.x+flatOffset)+V(0.0,q.y,0.0)
     }
     fun stage(u:Double,v:Double,progress:Double,lift:Double=0.0):V {
         val t=progress.coerceIn(0.0,1.0)
@@ -189,6 +215,18 @@ data class Panel(
         if(t<=.25) return a+separation*smooth(t/.25)
         val f=smooth((t-.25)/.75)
         return (a+separation).mix(b,f)+radial*(.11*sin(PI*f))
+    }
+    // Barycentric samples on the exact same mesh triangles, including intermediate stages.
+    fun markPoint(u:Double,v:Double,t:Double):V {
+        val x=u.coerceIn(0.0,1.0)*PatternLayout.NX
+        val y=v.coerceIn(0.0,1.0)*PatternLayout.NY
+        val i=min(x.toInt(),PatternLayout.NX-1);val j=min(y.toInt(),PatternLayout.NY-1)
+        val fx=x-i;val fy=y-j
+        fun p(a:Int,b:Int)=stage(a.toDouble()/PatternLayout.NX,b.toDouble()/PatternLayout.NY,t)
+        val a=p(i,j);val b=p(i+1,j);val c=p(i,j+1);val d=p(i+1,j+1)
+        val point=if(fx+fy<=1)a*(1-fx-fy)+b*fx+c*fy else b*(1-fy)+c*(1-fx)+d*(fx+fy-1)
+        val n=if(fx+fy<=1)(b-a).cross(c-a).unit() else (d-b).cross(c-b).unit()
+        return point+n*.006
     }
     fun surfaceMesh(flat:Boolean=false)=meshAt(if(flat) 1.0 else 0.0)
     fun meshAt(t:Double)=grid(PatternLayout.NX,PatternLayout.NY,{u,v->stage(u,v,t)})
@@ -202,7 +240,7 @@ data class Panel(
         m.add("grain-arrow-a" to {t:Double->(.5-.035*t) to (.88-.05*t)})
         m.add("grain-arrow-b" to {t:Double->(.5+.035*t) to (.88-.05*t)})
         Form.levels.forEachIndexed { i,h -> if(h>bottom+.02 && h<top-(if(shoulder) .15 else 0.0)-.02) {
-            val at:(Double)->Pair<Double,Double>={u->u to ((h-bottom)/(height(u,1.0)-bottom))}
+            val at:(Double)->Pair<Double,Double> = {u->u to ((h-bottom)/(height(u,1.0)-bottom))}
             m.add("level-"+i to at)
             // Matching notch strokes on each seam. These are construction marks, not seam allowances.
             m.add("notch-"+i+"-a" to {t:Double->at(.06*t)})

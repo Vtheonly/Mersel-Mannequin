@@ -102,17 +102,21 @@ class MainActivity:Activity() {
         button(paperButtons,"Drape"){animatePaper(0f)}
         paperGroup.addView(paperButtons)
         val groupButtons=row()
-        button(groupButtons,"Flatten set"){animator?.cancel();commit(state.unfoldSet(1f))}
-        button(groupButtons,"Wrap set"){animator?.cancel();commit(state.unfoldSet(0f))}
+        button(groupButtons,"Flatten set"){animateSet(1f)}
+        button(groupButtons,"Wrap set"){animateSet(0f)}
         button(groupButtons,"Pause"){if(animator?.isPaused==true)animator?.resume() else animator?.pause()}
         paperGroup.addView(groupButtons)
+        val inspectButtons=row()
+        button(inspectButtons,"2D board"){animator?.cancel();commit(state.unfoldSet(1f).copy(boardOnly=true));renderer?.reset(panels[state.panel].boardAngle)}
+        button(inspectButtons,"3D form"){animator?.cancel();commit(state.copy(boardOnly=false));renderer?.reset(panels[state.panel].boardAngle)}
+        paperGroup.addView(inspectButtons)
         showSet.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(showSet=v))}
         val history=row();button(history,"Undo"){if(undo.isNotEmpty()){redo.addLast(state);apply(undo.removeLast())}}
         button(history,"Redo"){if(redo.isNotEmpty()){undo.addLast(state);apply(redo.removeLast())}}
         controls.addView(history)
-        listen(lessonPicker){i->val l=Lesson.entries[i];commit(state.copy(lesson=l,reference=false,compare=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}
+        listen(lessonPicker){i->val l=Lesson.entries[i];commit(state.copy(lesson=l,reference=false,compare=false,boardOnly=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}
         listen(bandPicker){i->apply(state.copy(selected=i))}
-        listen(panelPicker){i->if(i!=state.panel){animator?.cancel();commit(state.copy(panel=i));renderer?.reset(panels[i].middle)}}
+        listen(panelPicker){i->if(i!=state.panel){animator?.cancel();commit(state.copy(panel=i,boardOnly=false));renderer?.reset(panels[i].middle)}}
         reference.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(reference=v))}
         compare.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(compare=v))}
         visible.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.edit{it.copy(visible=v)})}
@@ -163,7 +167,12 @@ class MainActivity:Activity() {
     private fun remember(){if(undo.size>=50)undo.removeFirst();undo.addLast(state);redo.clear()}
     private fun commit(s:StudioState){if(s!=state){remember();apply(s)}}
     private fun edit(f:(BandState)->BandState)=apply(state.edit(f))
-    private fun apply(s:StudioState){state=s;renderer?.apply(s);sync()}
+    private fun apply(s:StudioState){
+        val boardChanged=state.boardOnly!=s.boardOnly
+        state=s;renderer?.apply(s)
+        if(boardChanged)renderer?.reset(panels[s.panel].boardAngle)
+        sync()
+    }
     private fun sync(){
         syncing=true
         lessonPicker.setSelection(state.lesson.ordinal);bandPicker.setSelection(state.selected);panelPicker.setSelection(state.panel)
@@ -190,9 +199,24 @@ class MainActivity:Activity() {
     }
     private fun animatePaper(target:Float){
         animator?.cancel();remember()
+        if(target<1f&&state.boardOnly){apply(state.copy(boardOnly=false));renderer?.reset(panels[state.panel].boardAngle)}
         animator=ValueAnimator.ofFloat(state.unfold,target).apply{
             duration=2400;interpolator=AccelerateDecelerateInterpolator()
             addUpdateListener{apply(state.withUnfold(it.animatedValue as Float))}
+            start()
+        }
+    }
+    private fun animateSet(target:Float){
+        animator?.cancel();remember()
+        val original=state;val group=original.visiblePieces()
+        if(target<1f&&state.boardOnly)apply(state.copy(boardOnly=false))
+        animator=ValueAnimator.ofFloat(0f,1f).apply{
+            duration=2800;interpolator=AccelerateDecelerateInterpolator()
+            addUpdateListener{
+                val t=it.animatedValue as Float
+                val values=group.associateWith{i->val start=original.pieceProgress[i]?:0f;start+(target-start)*t}
+                apply(state.copy(pieceProgress=state.pieceProgress+values))
+            }
             start()
         }
     }

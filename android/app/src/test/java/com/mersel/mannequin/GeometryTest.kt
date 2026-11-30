@@ -108,6 +108,25 @@ class GeometryTest {
         assertEquals(.2f,b.unfold,0f)
         assertTrue(b.unfoldSet(1f).visiblePieces().all{b.unfoldSet(1f).pieceProgress[it]==1f})
     }
+    @Test fun packedBoardPiecesDoNotOverlap() {
+        for(group in panels.groupBy{it.set}.values) {
+            val sorted=group.sortedBy{it.flatOffset}
+            sorted.zipWithNext().forEach{(a,b)->
+                assertTrue(b.flatOffset-b.layout.width/2 >= a.flatOffset+a.layout.width/2+.089)
+            }
+        }
+    }
+    @Test fun capMatchesTorsoAndWindsOutward() {
+        for(top in listOf(false,true)) {
+            val y=if(top)Form.high else Form.low
+            val cap=torsoCap(y,top)
+            for(i in 0 until 96) {
+                assertTrue((cap.p[i+1]-Form.point(y,i*2*PI/96)).norm()<1e-9)
+                val a=cap.indices[3*i];val b=cap.indices[3*i+1];val c=cap.indices[3*i+2]
+                assertTrue((cap.p[b]-cap.p[a]).cross(cap.p[c]-cap.p[a]).dot(cap.n[a])>0)
+            }
+        }
+    }
     @Test fun triangleWindingOutward() {
         val m=torso()
         for(i in m.indices.indices step 3) {

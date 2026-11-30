@@ -46,10 +46,11 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         view.scene=scene
         view.camera=camera
         camera.setExposure(16f,1f/125f,100f)
-        renderer.clearOptions=Renderer.ClearOptions().apply { clear=true;clearColor=floatArrayOf(.91f,.89f,.85f,1f) }
-        light(-.55f,-.8f,-.7f,100000f)
-        light(.65f,-.4f,.65f,60000f)
-        light(-.65f,.2f,.3f,28000f)
+        renderer.clearOptions=Renderer.ClearOptions().apply { clear=true;clearColor=floatArrayOf(.76f,.79f,.81f,1f) }
+        light(-.55f,-.8f,-.7f,85000f)
+        light(.65f,-.4f,.65f,42000f)
+        light(-.65f,-.15f,.3f,26000f)
+        light(.0f,.8f,-.2f,11000f)
         ui.renderCallback=object:UiHelper.RendererCallback {
             override fun onNativeWindowChanged(s:Surface) {
                 swap?.let{engine.destroySwapChain(it)}
@@ -101,6 +102,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             val panelIndex=if(part.startsWith("panel-")) panels.indexOfFirst{part=="panel-"+it.id || part.startsWith("panel-"+it.id+"-")} else -1
             val show=when {
                 second&&!s.compare->false
+                pattern&&s.boardOnly&&!part.startsWith("panel-")->false
                 part.startsWith("panel-")->pattern&&panelIndex in s.visiblePieces()
                 part=="neck"->front||back
                 part=="front-center"->front
@@ -134,10 +136,15 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         }
         updateCamera()
     }
-    fun orbit(dx:Double,dy:Double) {az+=dx;elevation=(elevation+dy).coerceIn(-.65,.65);updateCamera()}
+    fun orbit(dx:Double,dy:Double) {if(current.boardOnly)return;az+=dx;elevation=(elevation+dy).coerceIn(-.65,.65);updateCamera()}
     fun scale(f:Double){zoom=(zoom*f).coerceIn(.7,3.5);updateCamera()}
     fun pan(dx:Double,dy:Double){aimX+=cos(az)*dx;aimZ-=sin(az)*dx;aimY+=dy;updateCamera()}
-    fun reset(azimuth:Double) {az=azimuth;elevation=.035;zoom=1.0;aimY=-.12;aimX=0.0;aimZ=0.0;updateCamera()}
+    fun reset(azimuth:Double) {
+        az=if(current.boardOnly)panels[current.panel].boardAngle else azimuth
+        elevation=if(current.boardOnly)0.0 else .035
+        zoom=1.0;aimY=if(current.boardOnly)(panels[current.panel].bottom+panels[current.panel].top)/2 else -.12
+        aimX=0.0;aimZ=0.0;updateCamera()
+    }
     fun focusBand(index:Int){aimY=Form.levels[index];zoom=2.0;updateCamera()}
     private fun updateCamera() {
         val aspect=width.toDouble()/height
@@ -146,7 +153,13 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         translate("primary",-cos(az)*shift,sin(az)*shift)
         translate("comparison",cos(az)*shift,-sin(az)*shift)
         val span=if(comparison) 2.2 else if(current.lesson==Lesson.PATTERN) 2.55 else 1.2
-        val half=max(1.51,span/2/aspect)/zoom
+        val half=if(current.lesson==Lesson.PATTERN && current.boardOnly) {
+            val pieces=current.visiblePieces().map{panels[it]}
+            val left=pieces.minOf{it.flatOffset-it.layout.width/2}
+            val right=pieces.maxOf{it.flatOffset+it.layout.width/2}
+            val h=pieces.maxOf{it.top}-pieces.minOf{it.bottom}
+            maxOf(.35,(right-left+.18)/2/aspect,h/2+.14)/zoom
+        } else max(1.51,span/2/aspect)/zoom
         camera.setProjection(Camera.Projection.ORTHO,-half*aspect,half*aspect,-half,half,.1,30.0)
         val distance=6.0
         camera.lookAt(aimX+sin(az)*cos(elevation)*distance,aimY+sin(elevation)*distance,aimZ+cos(az)*cos(elevation)*distance,

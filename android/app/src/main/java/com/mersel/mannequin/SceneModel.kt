@@ -15,19 +15,20 @@ data class StudioState(
     val compare:Boolean=false,
     val panel:Int=0,
     val pieceProgress:Map<Int,Float> = emptyMap(),
-    val showSet:Boolean=true
+    val showSet:Boolean=true,
+    val boardOnly:Boolean=false
 ) {
     val unfold get()=pieceProgress[panel]?:0f
     init { require(bands.size==4 && selected in 0..3 && panel in panels.indices && pieceProgress.all{it.key in panels.indices && it.value in 0f..1f}) }
-    fun withUnfold(value:Float)=copy(pieceProgress=pieceProgress+(panel to value))
+    fun withUnfold(value:Float)=copy(pieceProgress=pieceProgress+(panel to value),boardOnly=boardOnly&&value==1f)
     fun visiblePieces()=panels.indices.filter{it==panel || (showSet && panels[it].set==panels[panel].set)}
-    fun unfoldSet(value:Float)=copy(pieceProgress=pieceProgress+visiblePieces().associateWith{value})
+    fun unfoldSet(value:Float)=copy(pieceProgress=pieceProgress+visiblePieces().associateWith{value},boardOnly=boardOnly&&value==1f)
     fun edit(f:(BandState)->BandState)=copy(bands=bands.mapIndexed { i,b -> if(i==selected) f(b) else b })
     fun correct()=copy(bands=List(4){BandState()})
     fun incorrect()=copy(bands=List(4){if(lesson==Lesson.BACK) BandState(gap=1f) else BandState(tilt=1f)})
 }
 enum class SurfaceColor(val rgba:FloatArray,val unlit:Boolean=false,val metallic:Float=0f,val rough:Float=.85f) {
-    LINEN(floatArrayOf(.69f,.49f,.29f,1f)), WOOD(floatArrayOf(.42f,.19f,.055f,1f),rough=.45f),
+    LINEN(floatArrayOf(.72f,.65f,.53f,1f),rough=.94f), WOOD(floatArrayOf(.42f,.19f,.055f,1f),rough=.45f),
     STEEL(floatArrayOf(.36f,.39f,.41f,1f),metallic=.6f,rough=.35f),
     RED(floatArrayOf(.67f,.017f,.023f,1f),true),
     DARK(floatArrayOf(.027f,.024f,.022f,1f),true),
@@ -43,7 +44,7 @@ object SceneModel {
         val wood=listOf(.888 to .001,.888 to .13,.907 to .153,.932 to .147,.945 to .10,.965 to .075,.995 to .071,1.013 to .082,1.035 to .082,1.052 to .06,1.15 to .09,1.19 to .091,1.205 to .065,1.21 to .001)
         val steel=listOf(-1.48 to .001,-1.48 to .28,-1.465 to .29,-1.44 to .28,-1.44 to .034,-.82 to .034,-.81 to .055,-.78 to .055,-.78 to .001)
         return listOf(Part("body",torso(),SurfaceColor.LINEN),Part("wood",lathe(wood,.018),SurfaceColor.WOOD),Part("stand",lathe(steel),SurfaceColor.STEEL),
-            Part("bottom-cap",lathe(listOf(Form.low to .001,Form.low to .25)),SurfaceColor.LINEN))
+            Part("bottom-cap",torsoCap(Form.low,false),SurfaceColor.LINEN),Part("top-cap",torsoCap(Form.high,true),SurfaceColor.LINEN))
     }
     private fun line(name:String,color:SurfaceColor=SurfaceColor.RED,r:Double=.005,path:(Double)->V)=Part(name,tube(72,r,path),color)
     private fun band(i:Int,h:Int,tilt:Double=0.0,gap:Double=0.0,raise:Double=0.0,r:Double=.005):Mesh = tube(80,r){u->
@@ -102,7 +103,7 @@ object SceneModel {
             panel.marks().forEach { (id,path)->
                 fun m(progress:Double)=tube(36,.0026){t->
                     val (u,v)=path(t)
-                    panel.stage(u,v,progress,.009)
+                    panel.markPoint(u,v,progress)
                 }
                 val ink=if(id.startsWith("edge")||id.startsWith("notch")) SurfaceColor.PAPER_EDGE else if(id.startsWith("grain")) SurfaceColor.GRAIN else SurfaceColor.RED
                 out+=Part("panel-"+panel.id+"-"+id,m(0.0),ink,frames.map{m(it)})

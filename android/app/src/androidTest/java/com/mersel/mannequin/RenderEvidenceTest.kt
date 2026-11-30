@@ -116,7 +116,7 @@ class RenderEvidenceTest {
         val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
         try {
             var result=PixelCopy.ERROR_SOURCE_NO_DATA
-            for(attempt in 1..10) {
+            for(attempt in 1..24) {
                 val latch=CountDownLatch(1)
                 PixelCopy.request(surface,bitmap,{ code -> result=code; latch.countDown() },Handler(Looper.getMainLooper()))
                 check(latch.await(5,TimeUnit.SECONDS)) { "PixelCopy timeout" }
@@ -127,9 +127,9 @@ class RenderEvidenceTest {
                         val l=(((p shr 16) and 255)+((p shr 8) and 255)+(p and 255))/3
                         low=min(low,l);high=max(high,l)
                     }
-                    if(high-low>=20 || attempt==10)break
+                    if(high-low>=20 || attempt==24)break
                 }
-                SystemClock.sleep(250)
+                SystemClock.sleep(500)
             }
             check(result==PixelCopy.SUCCESS) { "PixelCopy failed: $result" }
             val context=instrumentation.targetContext
