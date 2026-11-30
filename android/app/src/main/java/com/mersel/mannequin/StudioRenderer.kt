@@ -27,6 +27,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private val entities=mutableMapOf<String,Int>()
     private val visibilityCache=mutableMapOf<String,Boolean>()
     private val weightCache=mutableMapOf<String,FloatArray>()
+    private val bandBuffers=mutableMapOf<String,DynamicBand>()
+    private val pinStates=mutableMapOf<Int,BandState>()
     private val panelEntityIndices=mutableMapOf<String,Int>()
     private val lights=mutableListOf<Int>()
     private val ambient=IndirectLight.Builder().irradiance(1,floatArrayOf(1f,1f,1f)).intensity(26000f).build(engine)
@@ -117,7 +119,14 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
                 part=="neck"->front||back
                 part=="front-center"->front
                 part=="back-center"||part=="princess"->back
-                part=="side-center"||part=="side-shoulder"||part.startsWith("pin-")||part.startsWith("corner-")->side&&s.reference&&!second
+                part.startsWith("pin-")-> {
+                    val pin=part.split("-")[1].toInt()
+                    val band=when(pin){2->1;3->3;else->null}
+                    val enabled=side&&s.reference&&!second&&(band==null||s.bands[band].visible)
+                    if(enabled&&band!=null)updatePin(pin,band,s.bands[band])
+                    enabled
+                }
+                part=="side-center"||part=="side-shoulder"||part.startsWith("corner-")->side&&s.reference&&!second
                 part.startsWith("badge-")||part.startsWith("equal-")->back&&s.reference&&!second
                 part.startsWith("band-")||part.startsWith("selected-")-> {
                     val tokens=part.split("-")
@@ -125,11 +134,9 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
                     val b=if(second) BandState() else s.bands[index]
                     val highlighted=!second&&!s.compare&&s.selected==index
                     val enabled=(side||back||(front&&s.reference&&index in listOf(1,3)))&&b.visible
-                    if(enabled) {
-                        val w=floatArrayOf(max(0f,b.tilt),max(0f,-b.tilt),b.gap,max(0f,b.raise),max(0f,-b.raise))
-                        weights(name,w)
-                    }
-                    enabled && (part.startsWith("selected-")==highlighted)
+                    val showBand=enabled && (part.startsWith("selected-")==highlighted)
+                    if(showBand&&!second)updateBand(name,index,tokens[2].toInt(),highlighted,b)
+                    showBand
                 }
                 else->true
             }
@@ -145,6 +152,28 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
         }
         updateCamera()
+    }
+    private fun updateBand(name:String,level:Int,half:Int,highlighted:Boolean,state:BandState) {
+        val previous=bandBuffers[name]
+        if(previous==null&&state==BandState())return
+        if(previous?.state==state)return
+        val entity=entities[name]?:return
+        val instance=rm.getInstance(entity)
+        if(instance==0)return
+        val mesh=state.mesh(level,half,highlighted)
+        val buffer=previous?:DynamicBand(engine,rm,instance,mesh).also{bandBuffers[name]=it}
+        buffer.upload(mesh,state)
+    }
+    private fun updatePin(pin:Int,level:Int,state:BandState) {
+        if(pinStates[pin]==state)return
+        val (y,t)=state.sideAnchor(level)
+        val pose=PinPose.between(Form.levels[level],-PI/2,y,t)
+        for(suffix in listOf("shaft","head")) {
+            val entity=entities["a-pin-"+pin+"-"+suffix]?:continue
+            val instance=tm.getInstance(entity)
+            if(instance!=0)tm.setTransform(instance,pose.matrix())
+        }
+        pinStates[pin]=state
     }
     fun orbit(dx:Double,dy:Double) {if(current.boardOnly)return;az+=dx;elevation=(elevation+dy).coerceIn(-.65,.65);updateCamera()}
     fun scale(f:Double){zoom=(zoom*f).coerceIn(.7,3.5);updateCamera()}
@@ -162,7 +191,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         }
         updateCamera()
     }
-    fun focusBand(index:Int){aimY=Form.levels[index];zoom=2.0;updateCamera()}
+    fun focusBand(index:Int){aimY=current.bands[index].sideAnchor(index).first;zoom=2.0;updateCamera()}
     fun focusPanel(index:Int){
         val p=panels[index];val progress=(current.pieceProgress[index]?:0f).toDouble()
         val center=p.stage(.5,.5,progress)
@@ -213,6 +242,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         ui.detach()
         scene.removeEntities(asset.entities)
         loader.destroyAsset(asset)
+        bandBuffers.values.forEach{it.close()};bandBuffers.clear()
         scene.indirectLight=null
         engine.destroyIndirectLight(ambient)
         resources.destroy()

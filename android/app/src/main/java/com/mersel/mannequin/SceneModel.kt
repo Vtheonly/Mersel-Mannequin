@@ -6,7 +6,20 @@ enum class Lesson(val label:String,val az:Double) {
     FRONT("Front • center line",0.0), SIDE("Side • balance planes",-PI/2),
     BACK("Back • matching lines",PI), PATTERN("Paper ↔ mannequin",0.0)
 }
-data class BandState(val tilt:Float=0f,val gap:Float=0f,val raise:Float=0f,val visible:Boolean=true)
+data class BandState(val tilt:Float=0f,val gap:Float=0f,val raise:Float=0f,val visible:Boolean=true) {
+    fun coordinates(level:Int,half:Int,u:Double)=Form.band(level,half,u,
+        tilt.toDouble(),gap.toDouble(),.08*raise.toDouble())
+    fun center(level:Int,half:Int,u:Double):V {
+        val (y,t)=coordinates(level,half,u)
+        return Form.surface(y,t,.009)
+    }
+    fun mesh(level:Int,half:Int,highlighted:Boolean=false):Mesh =
+        tube(80,if(highlighted) .008 else .005){u->center(level,half,u)}
+    fun sideAnchor(level:Int):Pair<Double,Double> {
+        val g=.035*gap
+        return coordinates(level,1,(PI/2-g)/(PI-g))
+    }
+}
 data class StudioState(
     val lesson:Lesson=Lesson.FRONT,
     val bands:List<BandState> = List(4){BandState()},
@@ -48,15 +61,9 @@ object SceneModel {
             Part("bottom-cap",torsoCap(Form.low,false),SurfaceColor.LINEN),Part("top-cap",torsoCap(Form.high,true),SurfaceColor.LINEN))
     }
     private fun line(name:String,color:SurfaceColor=SurfaceColor.RED,r:Double=.005,path:(Double)->V)=Part(name,tube(72,r,path),color)
-    private fun band(i:Int,h:Int,tilt:Double=0.0,gap:Double=0.0,raise:Double=0.0,r:Double=.005):Mesh = tube(80,r){u->
-        val (y,t)=Form.band(i,h,u,tilt,gap,raise);Form.surface(y,t,.009)
-    }
-    private fun bandParts(i:Int,h:Int,selected:Boolean):Part {
-        val r=if(selected) .008 else .005
-        val b=band(i,h,r=r)
-        return Part((if(selected) "selected-" else "band-")+i+"-"+h,b,if(selected) SurfaceColor.SELECT else SurfaceColor.RED,
-            listOf(band(i,h,tilt=1.0,r=r),band(i,h,tilt=-1.0,r=r),band(i,h,gap=1.0,r=r),band(i,h,raise=.08,r=r),band(i,h,raise=-.08,r=r)))
-    }
+    private fun bandParts(i:Int,h:Int,selected:Boolean):Part =
+        Part((if(selected) "selected-" else "band-")+i+"-"+h,
+            BandState().mesh(i,h,selected),if(selected) SurfaceColor.SELECT else SurfaceColor.RED)
     private fun references():List<Part> {
         val out=mutableListOf<Part>()
         val side=-PI/2

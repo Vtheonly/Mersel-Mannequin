@@ -50,6 +50,31 @@ class GeometryTest {
             assertTrue((p-tip).dot(head-p)>=-1e-12)
         }
     }
+    @Test fun editedBandMeshUsesExactSurfaceCoordinates() {
+        for(level in 0..3)for(half in 0..1)for(tilt in listOf(-1f,-.37f,0f,.62f,1f))
+            for(gap in listOf(0f,.48f,1f))for(raise in listOf(-1f,.43f,1f)) {
+                val state=BandState(tilt,gap,raise)
+                val mesh=state.mesh(level,half)
+                for(i in 0..80) {
+                    val (y,t)=state.coordinates(level,half,i/80.0)
+                    val center=(0..5).fold(V(0.0,0.0,0.0)){sum,j->sum+mesh.p[i*7+j]}*(1.0/6)
+                    assertTrue((center-Form.surface(y,t,.009)).norm()<1e-9)
+                }
+            }
+    }
+    @Test fun movingPinsRetainTheirInsertionAxisAndDepth() {
+        for(level in listOf(1,3))for(tilt in listOf(-1f,0f,1f))for(gap in listOf(0f,.5f,1f))
+            for(raise in listOf(-1f,0f,1f)) {
+                val state=BandState(tilt,gap,raise)
+                val (y,t)=state.sideAnchor(level)
+                assertEquals(3*PI/2,t,1e-9)
+                val pose=PinPose.between(Form.levels[level],-PI/2,y,t)
+                val (oldTip,oldHead)=Form.pin(Form.levels[level],-PI/2)
+                val (tip,head)=Form.pin(y,t)
+                assertTrue((pose.map(oldTip)-tip).norm()<1e-9)
+                assertTrue((pose.map(oldHead)-head).norm()<1e-9)
+            }
+    }
     @Test fun panelsHaveMatchingTopologyAndFlatPlanes() {
         for(panel in panels) {
             val a=panel.surfaceMesh();val b=panel.surfaceMesh(true)
