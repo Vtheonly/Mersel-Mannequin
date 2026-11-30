@@ -1,0 +1,181 @@
+package com.mersel.mannequin
+
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.Switch
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.min
+
+/** Captures real device frames. Pixel checks detect blank rendering, not visual correctness. */
+@RunWith(AndroidJUnit4::class)
+class RenderEvidenceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    private fun descendants(view: View): List<View> {
+        val result=mutableListOf(view)
+        if(view is ViewGroup) for(i in 0 until view.childCount) result+=descendants(view.getChildAt(i))
+        return result
+    }
+
+    private fun views(activity: MainActivity)=descendants(activity.window.decorView)
+
+    private fun settle() {
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(400)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun select(scenario: ActivityScenario<MainActivity>, index: Int, choice: Int) {
+        scenario.onActivity { activity -> views(activity).filterIsInstance<Spinner>()[index].setSelection(choice) }
+        settle()
+        scenario.onActivity { activity ->
+            check(views(activity).filterIsInstance<Spinner>()[index].selectedItemPosition==choice)
+        }
+    }
+
+    private fun toggle(scenario: ActivityScenario<MainActivity>, name: String, enabled: Boolean) {
+        scenario.onActivity { activity ->
+            val control=views(activity).filterIsInstance<Switch>().single { it.text.toString()==name }
+            if(control.isChecked!=enabled) check(control.performClick())
+        }
+        settle()
+    }
+
+    private fun press(scenario: ActivityScenario<MainActivity>, name: String) {
+        scenario.onActivity { activity ->
+            check(views(activity).filterIsInstance<Button>().single { it.text.toString()==name }.performClick())
+        }
+        settle()
+    }
+
+    private fun scrub(scenario: ActivityScenario<MainActivity>, percent: Int) {
+        scenario.onActivity { activity ->
+            val bar=views(activity).filterIsInstance<SeekBar>().single {
+                it.contentDescription=="Wrapped ↔ flat paper"
+            }
+            check(bar.width>bar.paddingLeft+bar.paddingRight)
+            val x=bar.paddingLeft+(bar.width-bar.paddingLeft-bar.paddingRight)*percent/100f
+            val y=bar.height/2f
+            val now=SystemClock.uptimeMillis()
+            listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP).forEach { action ->
+                val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,x,y,0)
+                try { bar.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            check(kotlin.math.abs(bar.progress-percent)<=2) { "Unexpected scrub progress: ${bar.progress}" }
+        }
+        settle()
+    }
+
+    private fun awaitRenderer(scenario: ActivityScenario<MainActivity>) {
+        val end=SystemClock.uptimeMillis()+60_000
+        while(SystemClock.uptimeMillis()<end) {
+            var ready=false
+            scenario.onActivity { activity ->
+                val labels=views(activity).filterIsInstance<TextView>().map { it.text.toString() }
+                check(labels.none { it.startsWith("3D initialization failed:") || it.startsWith("Geometry failed:") }) {
+                    labels.joinToString(" | ")
+                }
+                ready=labels.any { it.startsWith("Interactive 3D") }
+            }
+            if(ready) { settle(); return }
+            SystemClock.sleep(250)
+        }
+        error("Renderer did not report readiness")
+    }
+
+    private fun capture(scenario: ActivityScenario<MainActivity>, name: String) {
+        lateinit var surface: SurfaceView
+        var width=0; var height=0
+        scenario.onActivity { activity ->
+            surface=views(activity).filterIsInstance<SurfaceView>().single()
+            width=surface.width; height=surface.height
+        }
+        check(width>0 && height>0)
+        val bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+        try {
+            var result=PixelCopy.ERROR_SOURCE_NO_DATA
+            for(attempt in 1..10) {
+                val latch=CountDownLatch(1)
+                PixelCopy.request(surface,bitmap,{ code -> result=code; latch.countDown() },Handler(Looper.getMainLooper()))
+                check(latch.await(5,TimeUnit.SECONDS)) { "PixelCopy timeout" }
+                if(result==PixelCopy.SUCCESS) break
+                SystemClock.sleep(250)
+            }
+            check(result==PixelCopy.SUCCESS) { "PixelCopy failed: $result" }
+            val context=instrumentation.targetContext
+            val dir=File(requireNotNull(context.getExternalFilesDir(null)),"visual-evidence").apply { mkdirs() }
+            File(dir,"$name-viewport.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
+            val full=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                File(dir,"$name-screen.png").outputStream().use { check(full.compress(Bitmap.CompressFormat.PNG,100,it)) }
+            } finally { full.recycle() }
+            // Reject a uniform viewport; this is only a smoke check, not an approval baseline.
+            var low=255; var high=0
+            val buckets=mutableSetOf<Int>()
+            for(j in 0..24) for(i in 0..24) {
+                val p=bitmap.getPixel(i*(width-1)/24,j*(height-1)/24)
+                val r=(p shr 16) and 255; val g=(p shr 8) and 255; val b=p and 255
+                val l=(r+g+b)/3
+                low=min(low,l); high=max(high,l)
+                buckets+=((r/16)*256+(g/16)*16+b/16)
+            }
+            assertTrue("Blank or near-uniform viewport: $name",high-low>=20 && buckets.size>=5)
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun captureLessonAndPatternStates() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            awaitRenderer(scenario)
+            capture(scenario,"01-front-clean")
+            toggle(scenario,"Reference",true)
+            capture(scenario,"02-front-reference")
+            select(scenario,0,1)
+            toggle(scenario,"Reference",true)
+            press(scenario,"Correct")
+            capture(scenario,"03-side-correct")
+            press(scenario,"Focus line")
+            capture(scenario,"04-side-waist-closeup")
+            press(scenario,"Side")
+            press(scenario,"Incorrect")
+            capture(scenario,"05-side-incorrect")
+            toggle(scenario,"Compare",true)
+            capture(scenario,"06-side-comparison")
+            select(scenario,0,2)
+            toggle(scenario,"Reference",true)
+            press(scenario,"Correct")
+            capture(scenario,"07-back-correct")
+            press(scenario,"Incorrect")
+            capture(scenario,"08-back-incorrect")
+            toggle(scenario,"Compare",true)
+            capture(scenario,"09-back-comparison")
+            select(scenario,0,3)
+            for(panel in 0..4) {
+                select(scenario,2,panel)
+                for(progress in listOf(0,25,50,75,100)) {
+                    scrub(scenario,progress)
+                    capture(scenario,"panel-$panel-progress-$progress")
+                }
+            }
+        }
+    }
+}
