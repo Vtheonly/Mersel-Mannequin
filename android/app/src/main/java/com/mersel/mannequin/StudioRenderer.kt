@@ -296,6 +296,15 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
         }
     }
+    /** Recreate the swap chain without touching geometry, lesson state or camera. */
+    fun recoverSurface() {
+        if(closed)return
+        ui.detach()
+        ui.attachTo(surface)
+        requestFrame(24)
+    }
+    fun hasSubmittedReadyFrame():Boolean = !closed && resourcesReady && !firstFrame && ui.isReadyToRender
+
     private fun populateReadyScene() {
         if(resourcesReady)return
         resources.asyncUpdateLoad()
