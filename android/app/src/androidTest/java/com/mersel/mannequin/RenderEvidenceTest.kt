@@ -190,6 +190,33 @@ class RenderEvidenceTest {
         check(progress()==before) { "Opening inspector changed the paper progress" }
     }
 
+    @Test fun captureIndependentUnlitProbe() {
+        val intent=android.content.Intent(instrumentation.targetContext,MainActivity::class.java)
+            .putExtra("com.mersel.mannequin.RENDER_PROBE",true)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            awaitRenderer(scenario)
+            capture(scenario,"00-independent-unlit-probe")
+            val file=File(instrumentation.targetContext.filesDir,"visual-evidence/00-independent-unlit-probe-viewport.png")
+            val image=requireNotNull(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
+            try {
+                // Red, green and blue dominance must occur in substantial interior regions.
+                // A clear color, UI overlay or noise cannot satisfy this check.
+                var red=0;var green=0;var blue=0
+                for(y in 0 until image.height step 3) for(x in 0 until image.width step 3) {
+                    val pixel=image.getPixel(x,y)
+                    val r=android.graphics.Color.red(pixel)
+                    val g=android.graphics.Color.green(pixel)
+                    val b=android.graphics.Color.blue(pixel)
+                    if(r>g+35 && r>b+35)red++
+                    if(g>r+35 && g>b+35)green++
+                    if(b>r+35 && b>g+35)blue++
+                }
+                assertTrue("Unlit probe colors missing: red=$red green=$green blue=$blue",
+                    minOf(red,green,blue)>=20)
+            } finally { image.recycle() }
+        }
+    }
+
     @Test fun captureLessonAndPatternStates() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             awaitRenderer(scenario)
