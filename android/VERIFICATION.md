@@ -63,3 +63,14 @@ The local execution environment has Java/Kotlin but no Android SDK, ADB, emulato
 | RENDER-003 | Open | Inspect probe and product captures independently. If probe fails, isolate renderer lifecycle, swapchain and GPU backend with a physical device or alternate emulator graphics implementation. If probe succeeds, introduce production torso unlit, lit without textures, textured, then add construction geometry and morphs incrementally. |
 
 The existing 99 product-state captures and their assertions are unchanged. No rendering recovery, visual approval, geometry correctness, performance, UI redesign, or installable final APK is claimed in this pass. Local environment has Java/Kotlin but no Android SDK, ADB, emulator, or GitHub DNS access; connector writes and GitHub device workflows are the available execution path. The probe is valid only after build and device evidence confirm that it actually renders. Once root cause is identified and corrected, retain the regression and remove any temporary production diagnostic path not needed for testing.
+
+
+## Rendering recovery follow-up
+
+Run [46401214765](https://github.com/Vtheonly/Mersel-Mannequin/actions/runs/46401214765) failed both the independent unlit probe and production viewport; each capture is a single RGBA value (254,248,239,255). Build [46401214803](https://github.com/Vtheonly/Mersel-Mannequin/actions/runs/46401214803) succeeded. This rules out production geometry/textures as the sole cause, not the shared renderer/loader/driver. The exact underlying cause remains open.
+
+- 777017d: follow Filament v1.56.0 ModelViewer resource-ready queue, display attachment, resize fence, and startup frame warmup. Retain source data until resource completion.
+- 4bfb39e / 04d5a21 / 6c43759: validate real SurfaceView pixels before labeling the viewport interactive, attempt non-destructive swapchain recovery, and assert runtime readiness in device tests while preserving failure captures.
+- 625815d / 2abb46a: second recovery attempt bypasses post-processing targets, retaining actual scene geometry, camera and state. Explicit compatibility-mode label; manual retry returns to normal pipeline. If recovery fails, show a retryable error instead of falsely claiming a working viewport.
+
+These are candidate corrections, not verified recovery. Do not weaken the original pixel checks or ship the APK as visually verified until both the independent probe and all 99 production states pass on the exact final source SHA and screenshots are inspected. Physical-device testing and material/geometry approval remain required. Compatibility mode sacrifices post-processing and may change appearance; it is not a normal-mode quality sign-off.
