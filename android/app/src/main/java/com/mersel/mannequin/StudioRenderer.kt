@@ -6,6 +6,7 @@ import android.view.Surface
 import android.view.SurfaceView
 import com.google.android.filament.*
 import com.google.android.filament.android.UiHelper
+import com.google.android.filament.android.DisplayHelper
 import com.google.android.filament.gltfio.*
 import java.nio.ByteBuffer
 import kotlin.math.*
@@ -35,6 +36,12 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private val lights=mutableListOf<Int>()
     private val ambient=IndirectLight.Builder().irradiance(1,floatArrayOf(1f,1f,1f)).intensity(26000f).build(engine)
     private val ui=UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
+    private val displayHelper=DisplayHelper(surface.context)
+    private val readyRenderables=IntArray(128)
+    private var resourcesReady=false
+    private var startupUntil=Long.MAX_VALUE
+    private var warmupFrames=24
+    private var submittedFrames=0
     private var swap:SwapChain?=null
     private var width=1
     private var height=1
@@ -50,18 +57,17 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private var aimX=0.0
     private var aimZ=0.0
     init {
-        resources.loadResources(asset)
+        // Follow Filament's Android ModelViewer: only publish GPU-ready renderables.
+        check(resources.asyncBeginLoad(asset)){"Unable to begin glTF resource loading"}
         val renderables=asset.renderableEntities
         asset.entities.forEach { e -> asset.getName(e)?.let{entities[it]=e} }
         require(renderables.isNotEmpty() && entities.containsKey("a-body")){"Generated scene has no named mannequin renderable"}
-        scene.addEntities(renderables)
-        require(scene.renderableCount==renderables.size){"Scene renderable count does not match generated asset"}
+        // Names/components exist at asset creation; scene membership waits for popRenderables().
         val body=rm.getInstance(entities.getValue("a-body"))
         require(body!=0){"Mannequin body has no renderable component"}
         val bounds=asset.boundingBox
-        android.util.Log.i("MerselStudio","Scene nodes="+asset.entities.size+" renderables="+scene.renderableCount+
+        android.util.Log.i("MerselStudio","Scene nodes="+asset.entities.size+" expected renderables="+renderables.size+
             " center="+bounds.center.contentToString()+" halfExtent="+bounds.halfExtent.contentToString())
-        asset.releaseSourceData()
         entities.keys.filter{it.startsWith("a-panel-")}.forEach{name->
             panelEntityIndices[name]=panels.indexOfFirst{name=="a-panel-"+it.id || name.startsWith("a-panel-"+it.id+"-")}
         }
@@ -78,15 +84,24 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             override fun onNativeWindowChanged(s:Surface) {
                 swap?.let{engine.destroySwapChain(it)}
                 swap=engine.createSwapChain(s)
-                requestFrame(12)
+                displayHelper.attach(renderer,surface.display)
+                firstFrame=true
+                warmupFrames=24
+                startupUntil=android.os.SystemClock.uptimeMillis()+5000L
+                requestFrame(24)
             }
             override fun onDetachedFromSurface() {
+                displayHelper.detach()
                 swap?.let{engine.destroySwapChain(it);engine.flushAndWait()};swap=null
             }
             override fun onResized(w:Int,h:Int) {
                 width=w.coerceAtLeast(1);height=h.coerceAtLeast(1)
                 view.viewport=Viewport(0,0,width,height)
                 updateCamera()
+                // Match Filament ModelViewer: old-size GPU work must finish before resize returns.
+                val fence=engine.createFence()
+                try { fence.wait(Fence.Mode.FLUSH,Fence.WAIT_FOR_EVER) }
+                finally { engine.destroyFence(fence) }
             }
         }
         width=surface.width.coerceAtLeast(1);height=surface.height.coerceAtLeast(1)
@@ -281,14 +296,40 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
         }
     }
+    private fun populateReadyScene() {
+        if(resourcesReady)return
+        resources.asyncUpdateLoad()
+        while(true) {
+            val count=asset.popRenderables(readyRenderables)
+            if(count==0)break
+            scene.addEntities(readyRenderables.copyOf(count))
+        }
+        if(resources.asyncGetLoadProgress()>=1f && scene.renderableCount==asset.renderableEntities.size) {
+            resourcesReady=true
+            asset.releaseSourceData()
+            warmupFrames=24
+            startupUntil=android.os.SystemClock.uptimeMillis()+5000L
+            requestFrame(24)
+            android.util.Log.i("MerselStudio","GPU-ready renderables="+scene.renderableCount)
+        }
+    }
     fun frame(time:Long) {
-        if(closed||!ui.isReadyToRender||dirtyFrames<=0)return
+        if(closed||!ui.isReadyToRender)return
         val s=swap?:return
+        populateReadyScene()
+        val warming=!resourcesReady || warmupFrames>0 ||
+            android.os.SystemClock.uptimeMillis()<startupUntil
+        if(!warming && dirtyFrames<=0)return
         if(renderer.beginFrame(s,time)){
-            renderer.render(view);renderer.endFrame();dirtyFrames--
-            if(firstFrame){
+            renderer.render(view);renderer.endFrame()
+            if(dirtyFrames>0)dirtyFrames--
+            if(resourcesReady && warmupFrames>0)warmupFrames--
+            submittedFrames++
+            if(firstFrame || submittedFrames%24==0 && warming){
                 firstFrame=false
-                android.util.Log.i("MerselStudio","First frame viewport="+width+"x"+height+" visible="+visibilityCache.count{it.value}+" camera="+cameraSnapshot().contentToString())
+                android.util.Log.i("MerselStudio","Submitted frame="+submittedFrames+
+                    " viewport="+width+"x"+height+" ready="+scene.renderableCount+
+                    " visible="+visibilityCache.count{it.value}+" camera="+cameraSnapshot().contentToString())
             }
         }
     }
@@ -296,6 +337,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         if(closed)return
         closed=true
         ui.detach()
+        if(!resourcesReady)resources.asyncCancelLoad()
         scene.removeEntities(asset.renderableEntities)
         loader.destroyAsset(asset)
         bandBuffers.values.forEach{it.close()};bandBuffers.clear()
