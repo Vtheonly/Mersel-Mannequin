@@ -1,0 +1,85 @@
+package com.mersel.mannequin
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
+
+/** glTF 2.0 asset built entirely on device. Morph targets share the base vertex topology. */
+object Glb {
+    private fun arr(vararg a:Any)=JSONArray(a.toList())
+    private fun obj(vararg a:Pair<String,Any>)=JSONObject().apply { a.forEach { (k,v)->put(k,v) } }
+    private fun vectors(v:List<V>):ByteArray=ByteBuffer.allocate(v.size*12).order(ByteOrder.LITTLE_ENDIAN).apply {
+        v.forEach { putFloat(it.x.toFloat());putFloat(it.y.toFloat());putFloat(it.z.toFloat()) }
+    }.array()
+    fun create(parts:List<Part>):ByteBuffer {
+        val bytes=ByteArrayOutputStream()
+        val views=JSONArray(); val access=JSONArray(); val meshes=JSONArray(); val nodes=JSONArray()
+        fun accessor(data:ByteArray,count:Int,type:String,component:Int,target:Int?=null,bounds:List<V>?=null):Int {
+            while(bytes.size()%4!=0) bytes.write(0)
+            val off=bytes.size();bytes.write(data)
+            val view=obj("buffer" to 0,"byteOffset" to off,"byteLength" to data.size)
+            if(target!=null)view.put("target",target)
+            val v=views.length();views.put(view)
+            val a=obj("bufferView" to v,"componentType" to component,"count" to count,"type" to type)
+            if(bounds!=null) {
+                a.put("min",arr(bounds.minOf{it.x},bounds.minOf{it.y},bounds.minOf{it.z}))
+                a.put("max",arr(bounds.maxOf{it.x},bounds.maxOf{it.y},bounds.maxOf{it.z}))
+            }
+            val i=access.length();access.put(a);return i
+        }
+        val primary=JSONArray();val secondary=JSONArray()
+        nodes.put(obj("name" to "primary","children" to primary))
+        nodes.put(obj("name" to "comparison","children" to secondary))
+        val mats=JSONArray()
+        SurfaceColor.entries.forEach { c->
+            val o=obj("name" to c.name,"doubleSided" to true,"pbrMetallicRoughness" to obj(
+                "baseColorFactor" to JSONArray(c.rgba.toList()),"metallicFactor" to c.metallic,"roughnessFactor" to c.rough))
+            if(c.unlit)o.put("extensions",obj("KHR_materials_unlit" to JSONObject()))
+            mats.put(o)
+        }
+        parts.forEach { p->
+            val m=p.mesh
+            val pos=accessor(vectors(m.p),m.p.size,"VEC3",5126,34962,m.p)
+            val ns=m.n.map { if(it.norm()<.5) V(0.0,1.0,0.0) else it.unit() }
+            val normal=accessor(vectors(ns),ns.size,"VEC3",5126,34962)
+            val idx=ByteBuffer.allocate(m.indices.size*4).order(ByteOrder.LITTLE_ENDIAN).apply{m.indices.forEach{putInt(it)}}.array()
+            val ia=accessor(idx,m.indices.size,"SCALAR",5125,34963)
+            val prim=obj("attributes" to obj("POSITION" to pos,"NORMAL" to normal),"indices" to ia,"material" to p.color.ordinal,"mode" to 4)
+            val mesh=obj("name" to p.name,"primitives" to arr(prim))
+            if(p.morphs.isNotEmpty()){
+                val targets=JSONArray()
+                p.morphs.forEach { t->
+                    require(t.p.size==m.p.size && t.indices.contentEquals(m.indices))
+                    val delta=t.p.indices.map { t.p[it]-m.p[it] }
+                    val ai=accessor(vectors(delta),delta.size,"VEC3",5126,34962,delta)
+                    targets.put(obj("POSITION" to ai))
+                }
+                prim.put("targets",targets);mesh.put("weights",JSONArray(List(p.morphs.size){0.0}))
+            }
+            val mi=meshes.length();meshes.put(mesh)
+            fun node(name:String,children:JSONArray) {
+                children.put(nodes.length());nodes.put(obj("name" to name,"mesh" to mi))
+            }
+            node("a-"+p.name,primary)
+            if(!p.name.startsWith("panel-")&&!p.name.startsWith("selected-")&&!p.name.startsWith("pin-")&&!p.name.startsWith("corner-")&&!p.name.startsWith("badge-")&&!p.name.startsWith("equal-")) node("b-"+p.name,secondary)
+        }
+        // Set explicitly after children were filled (org.json holds references).
+        while(bytes.size()%4!=0) bytes.write(0)
+        val bin=bytes.toByteArray()
+        val doc=obj("asset" to obj("version" to "2.0","generator" to "Mersel native geometry"),
+            "scene" to 0,"scenes" to arr(obj("nodes" to arr(0,1))),"nodes" to nodes,"meshes" to meshes,
+            "materials" to mats,"accessors" to access,"bufferViews" to views,"buffers" to arr(obj("byteLength" to bin.size)),
+            "extensionsUsed" to arr("KHR_materials_unlit"))
+        val json=doc.toString().toByteArray(Charsets.UTF_8)
+        val padded=(json.size+3)/4*4
+        val total=12+8+padded+8+bin.size
+        return ByteBuffer.allocateDirect(total).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(0x46546c67);putInt(2);putInt(total)
+            putInt(padded);putInt(0x4e4f534a);put(json);repeat(padded-json.size){put(32.toByte())}
+            putInt(bin.size);putInt(0x004e4942);put(bin);flip()
+        }
+    }
+}

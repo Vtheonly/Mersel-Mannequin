@@ -1,0 +1,106 @@
+package com.mersel.mannequin
+
+import kotlin.math.*
+
+enum class Lesson(val label:String,val az:Double) {
+    FRONT("Front • center line",0.0), SIDE("Side • balance planes",-PI/2),
+    BACK("Back • matching lines",PI), PATTERN("Paper ↔ mannequin",0.0)
+}
+data class BandState(val tilt:Float=0f,val gap:Float=0f,val raise:Float=0f,val visible:Boolean=true)
+data class StudioState(
+    val lesson:Lesson=Lesson.FRONT,
+    val bands:List<BandState> = List(4){BandState()},
+    val selected:Int=1,
+    val reference:Boolean=false,
+    val compare:Boolean=false,
+    val panel:Int=0,
+    val unfold:Float=0f
+) {
+    init { require(bands.size==4 && selected in 0..3 && panel in panels.indices && unfold in 0f..1f) }
+    fun edit(f:(BandState)->BandState)=copy(bands=bands.mapIndexed { i,b -> if(i==selected) f(b) else b })
+    fun correct()=copy(bands=List(4){BandState()})
+    fun incorrect()=copy(bands=List(4){if(lesson==Lesson.BACK) BandState(gap=1f) else BandState(tilt=1f)})
+}
+enum class SurfaceColor(val rgba:FloatArray,val unlit:Boolean=false,val metallic:Float=0f,val rough:Float=.85f) {
+    LINEN(floatArrayOf(.69f,.49f,.29f,1f)), WOOD(floatArrayOf(.42f,.19f,.055f,1f),rough=.45f),
+    STEEL(floatArrayOf(.36f,.39f,.41f,1f),metallic=.6f,rough=.35f),
+    RED(floatArrayOf(.67f,.017f,.023f,1f),true),
+    DARK(floatArrayOf(.027f,.024f,.022f,1f),true),
+    PAPER(floatArrayOf(.72f,.80f,.69f,1f),true),
+    PAPER_EDGE(floatArrayOf(.13f,.23f,.19f,1f),true),
+    GRAIN(floatArrayOf(.22f,.12f,.52f,1f),true),
+    SELECT(floatArrayOf(.95f,.47f,.035f,1f),true)
+}
+data class Part(val name:String,val mesh:Mesh,val color:SurfaceColor,val morphs:List<Mesh> = emptyList())
+object SceneModel {
+    private fun staticParts():List<Part> {
+        val wood=listOf(.888 to .001,.888 to .13,.907 to .153,.932 to .147,.945 to .10,.965 to .075,.995 to .071,1.013 to .082,1.035 to .082,1.052 to .06,1.15 to .09,1.19 to .091,1.205 to .065,1.21 to .001)
+        val steel=listOf(-1.48 to .001,-1.48 to .28,-1.465 to .29,-1.44 to .28,-1.44 to .034,-.82 to .034,-.81 to .055,-.78 to .055,-.78 to .001)
+        return listOf(Part("body",torso(),SurfaceColor.LINEN),Part("wood",lathe(wood,.018),SurfaceColor.WOOD),Part("stand",lathe(steel),SurfaceColor.STEEL),
+            Part("bottom-cap",lathe(listOf(Form.low to .001,Form.low to .25)),SurfaceColor.LINEN))
+    }
+    private fun line(name:String,color:SurfaceColor=SurfaceColor.RED,r:Double=.005,path:(Double)->V)=Part(name,tube(72,r,path),color)
+    private fun band(i:Int,h:Int,tilt:Double=0.0,gap:Double=0.0,raise:Double=0.0,r:Double=.005):Mesh = tube(80,r){u->
+        val (y,t)=Form.band(i,h,u,tilt,gap,raise);Form.surface(y,t,.009)
+    }
+    private fun bandParts(i:Int,h:Int,selected:Boolean):Part {
+        val r=if(selected) .008 else .005
+        val b=band(i,h,r=r)
+        return Part((if(selected) "selected-" else "band-")+i+"-"+h,b,if(selected) SurfaceColor.SELECT else SurfaceColor.RED,
+            listOf(band(i,h,tilt=1.0,r=r),band(i,h,tilt=-1.0,r=r),band(i,h,gap=1.0,r=r),band(i,h,raise=.08,r=r),band(i,h,raise=-.08,r=r)))
+    }
+    private fun references():List<Part> {
+        val out=mutableListOf<Part>()
+        val side=-PI/2
+        out+=line("neck"){u->Form.surface(Form.neck,u*2*PI)}
+        out+=line("front-center"){u->Form.surface(Form.low+.009+(Form.neck-Form.low-.009)*u,0.0)}
+        out+=line("back-center"){u->Form.surface(Form.low+.009+(Form.neck-Form.low-.009)*u,PI)}
+        out+=line("princess"){u->val y=Form.low+.009+(.625-Form.low-.009)*u;Form.surface(y,Form.princess(y))}
+        out+=line("side-center"){u->Form.surface(Form.low+.009+(.625-Form.low-.009)*u,side)}
+        out+=line("side-shoulder"){u->Form.surface(.605+.137*u,side+.02-.16*u)}
+        val pinPositions=listOf(Form.neck to (side-.14),.605 to (side+.02),-.02 to side,-.48 to side)
+        pinPositions.forEachIndexed { i,(y,t)->
+            val (tip,head)=Form.pin(y,t)
+            out+=Part("pin-"+i+"-shaft",tube(12,.0028){u->tip.mix(head,u)},SurfaceColor.STEEL)
+            out+=Part("pin-"+i+"-head",sphere(head,.011),SurfaceColor.DARK)
+        }
+        Form.levels.forEachIndexed { i,y->
+            out+=line("corner-"+i+"-a",SurfaceColor.DARK,.0027){u->Form.surface(y+.065*u,side+.13,.012)}
+            out+=line("corner-"+i+"-b",SurfaceColor.DARK,.0027){u->Form.surface(y+.065,side+.13*(1-u),.012)}
+        }
+        listOf(0,1,3).forEach { i->for(k in 0..1) {
+            out+=line("equal-"+i+"-"+k,r=.0037){u->Form.surface(Form.levels[i]-.035+.07*u,PI+.13+.045*k,.015)}
+        }}
+        // Surface-tracked circled numerals; strokes follow the same torso parameterization.
+        val digits=listOf(listOf(0 to 1),listOf(0 to 2,2 to 3,3 to 4,4 to 5,5 to 6),
+            listOf(0 to 2,2 to 3,3 to 4,4 to 2,4 to 6),listOf(0 to 4,4 to 3,2 to 6))
+        val points=listOf(-.5 to .7,-.15 to -.7,.5 to .7,.5 to .0,-.5 to .0,-.5 to -.7,.5 to -.7)
+        listOf(.56 to (PI+.73),-.13 to (PI+.36),-.56 to (PI+.75),-.72 to (PI+.75)).forEachIndexed { i,(y,t)->
+            out+=line("badge-"+i+"-ring",SurfaceColor.DARK,.0026){u->Form.surface(y+.036*sin(2*PI*u),t+.08*cos(2*PI*u),.015)}
+            digits[i].forEachIndexed { j,(a,b)->out+=line("badge-"+i+"-"+j,SurfaceColor.DARK,.0026){u->
+                val x=points[a].first*(1-u)+points[b].first*u;val h=points[a].second*(1-u)+points[b].second*u
+                Form.surface(y+h*.033,t+x*.085,.017)
+            }}
+        }
+        return out
+    }
+    fun all():List<Part> {
+        val out=staticParts().toMutableList()
+        out+=references()
+        for(i in 0..3) for(h in 0..1){out+=bandParts(i,h,false);out+=bandParts(i,h,true)}
+        panels.forEach { panel->
+            val a=panel.surfaceMesh();val b=panel.surfaceMesh(true)
+            val lifted=grid(28,38,{u,v->panel.wrapped(u,v,.24)})
+            out+=Part("panel-"+panel.id,a,SurfaceColor.PAPER,listOf(b,lifted))
+            panel.marks().forEach { (id,path)->
+                fun m(flat:Boolean,lift:Boolean=false)=tube(52,.0037){t->
+                    val (u,v)=path(t)
+                    if(flat) panel.flat(u,v,.012) else panel.wrapped(u,v,if(lift) .252 else .03)
+                }
+                val color=if(id.startsWith("edge")) SurfaceColor.PAPER_EDGE else if(id=="grainline") SurfaceColor.GRAIN else SurfaceColor.RED
+                out+=Part("panel-"+panel.id+"-"+id,m(false),color,listOf(m(true),m(false,true)))
+            }
+        }
+        return out
+    }
+}

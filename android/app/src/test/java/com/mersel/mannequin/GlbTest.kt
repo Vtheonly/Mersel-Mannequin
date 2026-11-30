@@ -1,0 +1,27 @@
+package com.mersel.mannequin
+import org.junit.Assert.*
+import org.junit.Test
+import org.json.JSONObject
+class GlbTest {
+    @Test fun validHeaderAndMorphCounts() {
+        val parts=SceneModel.all()
+        val b=Glb.create(parts)
+        assertEquals(0x46546c67,b.int);assertEquals(2,b.int);assertEquals(b.capacity(),b.int)
+        val len=b.int;assertEquals(0x4e4f534a,b.int)
+        val bytes=ByteArray(len);b.get(bytes);val j=JSONObject(String(bytes))
+        assertEquals(parts.size,j.getJSONArray("meshes").length())
+        val views=j.getJSONArray("bufferViews")
+        val binarySize=b.int;assertEquals(0x004e4942,b.int);assertEquals(binarySize,b.remaining())
+        for(i in 0 until views.length()) {
+            val v=views.getJSONObject(i);assertTrue(v.getInt("byteOffset")+v.getInt("byteLength")<=binarySize)
+        }
+        assertEquals(5,parts.count{p->panels.any{p.name=="panel-"+it.id}})
+        assertEquals(8,parts.count{it.name.startsWith("pin-")})
+        assertEquals(16,parts.count{it.morphs.size==5})
+    }
+    @Test fun editOnlyAffectsSelectedBand() {
+        val s=StudioState(selected=2).edit{it.copy(tilt=.5f)}
+        assertEquals(.5f,s.bands[2].tilt,0f);assertEquals(0f,s.bands[1].tilt,0f)
+        assertTrue(s.correct().bands.all{it==BandState()})
+    }
+}
