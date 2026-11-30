@@ -25,6 +25,8 @@ class MainActivity:Activity() {
     private var closed=false
     private var syncing=false
     private var animator:ValueAnimator?=null
+    private var lifecyclePaused:ValueAnimator?=null
+    private var restoredCamera:DoubleArray?=null
     private lateinit var surface:SurfaceView
     private lateinit var status:TextView
     private lateinit var lessonPicker:Spinner
@@ -69,6 +71,11 @@ class MainActivity:Activity() {
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        val restored=readStudioSession(savedInstanceState)
+        restored?.let {
+            state=it.state;undo.addAll(it.undo);redo.addAll(it.redo)
+            toolsExpanded=it.toolsExpanded;presentation=it.presentation;restoredCamera=it.camera
+        }
         window.statusBarColor=workspaceBg
         window.navigationBarColor=workspaceBg
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -167,12 +174,12 @@ class MainActivity:Activity() {
             commit(if(next.boardOnly)next.unfoldSet(1f) else next)
             if(next.boardOnly)renderer?.reset(panels[next.panel].boardAngle)
         }}
-        val history=row();button(history,"Undo"){if(undo.isNotEmpty()){redo.addLast(state);apply(undo.removeLast())}}
-        button(history,"Redo"){if(redo.isNotEmpty()){undo.addLast(state);apply(redo.removeLast())}}
+        val history=row();button(history,"Undo"){if(undo.isNotEmpty()){animator?.cancel();redo.addLast(state);apply(undo.removeLast())}}
+        button(history,"Redo"){if(redo.isNotEmpty()){animator?.cancel();undo.addLast(state);apply(redo.removeLast())}}
         // History remains available in the contextual expanded tool area.
         controls.addView(history)
         history.tag="advanced-history"
-        listen(lessonPicker){i->val l=Lesson.entries[i];if(l!=state.lesson){animator?.cancel();commit(state.copy(lesson=l,reference=false,compare=false,boardOnly=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}}
+        listen(lessonPicker){i->val l=Lesson.entries[i];if(l!=state.lesson){animator?.cancel();restoredCamera=null;commit(state.copy(lesson=l,reference=false,compare=false,boardOnly=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}}
         listen(bandPicker){i->apply(state.copy(selected=i))}
         listen(panelPicker){i->if(i!=state.panel){animator?.cancel();val next=state.copy(panel=i);commit(if(next.boardOnly)next.unfoldSet(1f) else next);renderer?.reset(panels[i].boardAngle)}}
         reference.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(reference=v))}
@@ -185,7 +192,7 @@ class MainActivity:Activity() {
         Filament.init();Gltfio.init()
         thread(name="geometry-builder") {
             try {
-                val buffer=Glb.create(SceneModel.all())
+                val buffer=StudioAsset.buffer()
                 runOnUiThread {
                     if(!closed)try{
                         renderer=StudioRenderer(surface,buffer,{i->apply(state.copy(selected=i))},{i->
@@ -194,7 +201,10 @@ class MainActivity:Activity() {
                         })
                         renderer?.apply(state)
                         sync()
-                        renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)
+                        val savedCamera=restoredCamera
+                        if(savedCamera!=null)renderer?.restoreCamera(savedCamera)
+                        else renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)
+                        restoredCamera=null
                         status.text="Interactive 3D · drag, pinch or tap a piece"
                     }catch(e:Exception){status.text="3D initialization failed: "+(e.message?:e.javaClass.simpleName)}
                 }
@@ -308,7 +318,9 @@ class MainActivity:Activity() {
         dialog.setContentView(content)
         dialog.setOnDismissListener{
             inspector=null
-            if(running && animator===resumeOnDismiss && resumeOnDismiss?.isPaused==true)resumeOnDismiss.resume()
+            if(!closed&&animator===resumeOnDismiss&&resumeOnDismiss?.isPaused==true){
+                if(running)resumeOnDismiss.resume() else lifecyclePaused=resumeOnDismiss
+            }
         }
         dialog.show()
         dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT)
@@ -423,7 +435,21 @@ class MainActivity:Activity() {
             true
         }
     }
-    override fun onResume(){super.onResume();running=true;Choreographer.getInstance().postFrameCallback(callback)}
-    override fun onPause(){running=false;Choreographer.getInstance().removeFrameCallback(callback);animator?.pause();super.onPause()}
+    override fun onSaveInstanceState(outState:Bundle){
+        super.onSaveInstanceState(outState)
+        outState.putSerializable("studio-session",StudioSession(state,ArrayList(undo),ArrayList(redo),
+            toolsExpanded,presentation,renderer?.cameraSnapshot()?:restoredCamera))
+    }
+    override fun onResume(){
+        super.onResume();running=true
+        val resume=lifecyclePaused;lifecyclePaused=null
+        if(resume===animator&&resume?.isPaused==true&&inspector?.isShowing!=true)resume.resume()
+        Choreographer.getInstance().postFrameCallback(callback)
+    }
+    override fun onPause(){
+        running=false;Choreographer.getInstance().removeFrameCallback(callback)
+        lifecyclePaused=animator?.takeIf{it.isRunning&&!it.isPaused}
+        lifecyclePaused?.pause();super.onPause()
+    }
     override fun onDestroy(){closed=true;animator?.cancel();inspector?.dismiss();renderer?.close();renderer=null;super.onDestroy()}
 }

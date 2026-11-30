@@ -134,6 +134,18 @@ class GeometryTest {
         assertEquals(.2f,b.unfold,0f)
         assertTrue(b.unfoldSet(1f).visiblePieces().all{b.unfoldSet(1f).pieceProgress[it]==1f})
     }
+    @Test fun studioStateSurvivesSerializationWithMarksAndIndependentProgress() {
+        val initial=StudioState(lesson=Lesson.PATTERN).withUnfold(.4f).withMark("grainline")
+        val next=initial.copy(panel=5).withUnfold(.7f).withMark("edge-side")
+        val bytes=java.io.ByteArrayOutputStream()
+        java.io.ObjectOutputStream(bytes).use{it.writeObject(next)}
+        val restored=java.io.ObjectInputStream(java.io.ByteArrayInputStream(bytes.toByteArray())).use{
+            it.readObject() as StudioState
+        }
+        assertEquals(next,restored)
+        assertEquals("grainline",restored.copy(panel=0).selectedMark)
+        assertEquals(.4f,restored.copy(panel=0).unfold,0f)
+    }
     @Test fun packedBoardPiecesDoNotOverlap() {
         for(group in panels.groupBy{it.set}.values) {
             val sorted=group.sortedBy{it.flatOffset}

@@ -6,7 +6,7 @@ enum class Lesson(val label:String,val az:Double) {
     FRONT("Front • center line",0.0), SIDE("Side • balance planes",-PI/2),
     BACK("Back • matching lines",PI), PATTERN("Paper ↔ mannequin",0.0)
 }
-data class BandState(val tilt:Float=0f,val gap:Float=0f,val raise:Float=0f,val visible:Boolean=true) {
+data class BandState(val tilt:Float=0f,val gap:Float=0f,val raise:Float=0f,val visible:Boolean=true):java.io.Serializable {
     fun coordinates(level:Int,half:Int,u:Double)=Form.band(level,half,u,
         tilt.toDouble(),gap.toDouble(),.08*raise.toDouble())
     fun center(level:Int,half:Int,u:Double):V {
@@ -31,7 +31,7 @@ data class StudioState(
     val showSet:Boolean=true,
     val boardOnly:Boolean=false,
     val selectedMarks:Map<Int,String> = emptyMap()
-) {
+):java.io.Serializable {
     val unfold get()=pieceProgress[panel]?:0f
     val selectedMark get()=selectedMarks[panel]
     fun withMark(id:String?)=copy(selectedMarks=if(id==null)selectedMarks-panel else selectedMarks+(panel to id))

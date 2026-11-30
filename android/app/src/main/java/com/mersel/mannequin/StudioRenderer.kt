@@ -211,6 +211,12 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         }
         updateCamera()
     }
+    fun cameraSnapshot()=doubleArrayOf(az,elevation,zoom,aimX,aimY,aimZ)
+    fun restoreCamera(values:DoubleArray){
+        require(values.size==6&&values.all{it.isFinite()})
+        az=values[0];elevation=values[1];zoom=values[2].coerceIn(.7,3.5)
+        aimX=values[3];aimY=values[4];aimZ=values[5];updateCamera()
+    }
     fun focusBand(index:Int){aimY=current.bands[index].sideAnchor(index).first;zoom=2.0;updateCamera()}
     fun focusPanel(index:Int){
         val p=panels[index];val progress=(current.pieceProgress[index]?:0f).toDouble()
@@ -239,14 +245,17 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     }
     fun pick(x:Float,y:Float) {
         if(closed)return
+        val requestedLesson=current.lesson
+        val requestedPieces=current.visiblePieces()
+        val requestedBoard=current.boardOnly
         view.pick(x.toInt().coerceIn(0,width-1),(height-1-y.toInt()).coerceIn(0,height-1),Handler(Looper.getMainLooper())) { hit ->
-            if(!closed) {
+            if(!closed && current.lesson==requestedLesson && current.boardOnly==requestedBoard && current.visiblePieces()==requestedPieces) {
                 val name=asset.getName(hit.renderable).orEmpty()
                 val match=Regex("a-(?:band|selected)-(\\d)-[01]").matchEntire(name)
                 match?.groupValues?.get(1)?.toIntOrNull()?.let(selected)
                 if(current.lesson==Lesson.PATTERN && name.startsWith("a-panel-")) {
                     val i=panels.indexOfFirst{name=="a-panel-"+it.id || name.startsWith("a-panel-"+it.id+"-")}
-                    if(i>=0)selectedPanel(i)
+                    if(i in requestedPieces && visibilityCache[name]==true)selectedPanel(i)
                 }
             }
         }
