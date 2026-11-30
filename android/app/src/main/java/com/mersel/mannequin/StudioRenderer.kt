@@ -296,12 +296,21 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
         }
     }
-    /** Recreate the swap chain without touching geometry, lesson state or camera. */
-    fun recoverSurface() {
+    var compatibilityMode=false
+        private set
+
+    /** Recreate the swap chain without touching geometry, lesson state or camera.
+     * Last-resort compatibility mode bypasses intermediate post-processing targets;
+     * it retains the real lit/unlit geometry and is never the normal rendering path.
+     */
+    fun recoverSurface(compatibility:Boolean=compatibilityMode) {
         if(closed)return
+        compatibilityMode=compatibility
+        view.setPostProcessingEnabled(!compatibilityMode)
         ui.detach()
         ui.attachTo(surface)
         requestFrame(24)
+        android.util.Log.i("MerselStudio","Recovered swap chain; compatibilityMode="+compatibilityMode)
     }
     fun hasSubmittedReadyFrame():Boolean = !closed && resourcesReady && !firstFrame && ui.isReadyToRender
 
