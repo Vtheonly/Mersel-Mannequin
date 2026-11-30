@@ -44,6 +44,10 @@ class MainActivity:Activity() {
     private var landscape=false
     private var inspector:Dialog?=null
     private lateinit var presentationButton:Button
+    private lateinit var pauseButton:Button
+    private lateinit var undoButton:Button
+    private lateinit var redoButton:Button
+    private var metricsPanel=-1
     private var presentation=false
     private val ink=Color.rgb(28,43,40)
     private val accent=Color.rgb(22,102,88)
@@ -162,7 +166,11 @@ class MainActivity:Activity() {
         val groupButtons=row()
         button(groupButtons,"Flatten set"){animateSet(1f)}
         button(groupButtons,"Wrap set"){animateSet(0f)}
-        button(groupButtons,"Pause"){if(animator?.isPaused==true)animator?.resume() else animator?.pause()}
+        pauseButton=button(groupButtons,"Pause"){
+            val active=animator
+            if(active?.isPaused==true)active.resume() else active?.pause()
+            syncPlayback()
+        }
         advancedPaper.addView(groupButtons)
         val inspectButtons=row()
         button(inspectButtons,"2D board"){animator?.cancel();commit(state.unfoldSet(1f).copy(boardOnly=true));renderer?.reset(panels[state.panel].boardAngle)}
@@ -174,8 +182,8 @@ class MainActivity:Activity() {
             commit(if(next.boardOnly)next.unfoldSet(1f) else next)
             if(next.boardOnly)renderer?.reset(panels[next.panel].boardAngle)
         }}
-        val history=row();button(history,"Undo"){if(undo.isNotEmpty()){animator?.cancel();redo.addLast(state);apply(undo.removeLast())}}
-        button(history,"Redo"){if(redo.isNotEmpty()){animator?.cancel();undo.addLast(state);apply(redo.removeLast())}}
+        val history=row();undoButton=button(history,"Undo"){if(undo.isNotEmpty()){animator?.cancel();redo.addLast(state);apply(undo.removeLast())}}
+        redoButton=button(history,"Redo"){if(redo.isNotEmpty()){animator?.cancel();undo.addLast(state);apply(redo.removeLast())}}
         // History remains available in the contextual expanded tool area.
         controls.addView(history)
         history.tag="advanced-history"
@@ -346,6 +354,7 @@ class MainActivity:Activity() {
     private fun commit(s:StudioState){if(s!=state){remember();apply(s)}}
     private fun edit(f:(BandState)->BandState)=apply(state.edit(f))
     private fun apply(s:StudioState){
+        if(s==state)return
         val boardChanged=state.boardOnly!=s.boardOnly
         state=s;renderer?.apply(s)
         if(boardChanged)renderer?.reset(panels[s.panel].boardAngle)
@@ -353,7 +362,9 @@ class MainActivity:Activity() {
     }
     private fun sync(){
         syncing=true
-        lessonPicker.setSelection(state.lesson.ordinal);bandPicker.setSelection(state.selected);panelPicker.setSelection(state.panel)
+        if(lessonPicker.selectedItemPosition!=state.lesson.ordinal)lessonPicker.setSelection(state.lesson.ordinal)
+        if(bandPicker.selectedItemPosition!=state.selected)bandPicker.setSelection(state.selected)
+        if(panelPicker.selectedItemPosition!=state.panel)panelPicker.setSelection(state.panel)
         val b=state.bands[state.selected]
         reference.isChecked=state.reference;compare.isChecked=state.compare;visible.isChecked=b.visible
         tilt.progress=(100+100*b.tilt).roundToInt();gap.progress=(100*b.gap).roundToInt();raise.progress=(100+100*b.raise).roundToInt()
@@ -363,7 +374,10 @@ class MainActivity:Activity() {
             val p=panels[state.panel];val l=p.layout
             preview.showPanel(p)
             preview.selectById(state.selectedMark,notify=false)
-            patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nArea change: %+.1f%% · worst seam: %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,100*(l.flatArea/l.wrappedArea-1),100*l.seamErrors.maxOf{kotlin.math.abs(it)},l.width,l.height)
+            if(metricsPanel!=state.panel){
+                metricsPanel=state.panel
+                patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nArea change: %+.1f%% · worst seam: %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,100*(l.flatArea/l.wrappedArea-1),100*l.seamErrors.maxOf{kotlin.math.abs(it)},l.width,l.height)
+            }
         }
         val p=state.lesson==Lesson.PATTERN
         editGroup.visibility=if(p)View.GONE else View.VISIBLE
@@ -376,7 +390,20 @@ class MainActivity:Activity() {
             Lesson.PATTERN->"Pattern · "+(state.unfold*100).roundToInt()+"% flat"
         }
         syncDock()
+        undoButton.isEnabled=undo.isNotEmpty();redoButton.isEnabled=redo.isNotEmpty()
+        syncPlayback()
         syncing=false
+    }
+    private fun syncPlayback(){
+        val active=animator
+        pauseButton.text=if(active?.isPaused==true)"Resume" else "Pause"
+        pauseButton.isEnabled=active?.isRunning==true||active?.isPaused==true
+    }
+    private fun trackPlayback(a:ValueAnimator){
+        a.addListener(object:android.animation.AnimatorListenerAdapter(){
+            override fun onAnimationEnd(animation:android.animation.Animator){syncPlayback()}
+            override fun onAnimationCancel(animation:android.animation.Animator){syncPlayback()}
+        })
     }
     private fun animatePaper(target:Float){
         animator?.cancel();remember()
@@ -388,8 +415,9 @@ class MainActivity:Activity() {
                 val value=it.animatedValue as Float
                 apply(state.copy(pieceProgress=state.pieceProgress+(animatedPanel to value),boardOnly=state.boardOnly&&value==1f))
             }
-            start()
+            trackPlayback(this)
         }
+        animator?.start();syncPlayback()
     }
     private fun animateSet(target:Float){
         animator?.cancel();remember()
@@ -402,8 +430,9 @@ class MainActivity:Activity() {
                 val values=group.associateWith{i->val start=original.pieceProgress[i]?:0f;start+(target-start)*t}
                 apply(state.copy(pieceProgress=state.pieceProgress+values))
             }
-            start()
+            trackPlayback(this)
         }
+        animator?.start();syncPlayback()
     }
     private fun installGestures(){
         val scale=ScaleGestureDetector(this,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -444,6 +473,7 @@ class MainActivity:Activity() {
         super.onResume();running=true
         val resume=lifecyclePaused;lifecyclePaused=null
         if(resume===animator&&resume?.isPaused==true&&inspector?.isShowing!=true)resume.resume()
+        renderer?.requestFrame(12)
         Choreographer.getInstance().postFrameCallback(callback)
     }
     override fun onPause(){

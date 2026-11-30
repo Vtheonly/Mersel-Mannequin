@@ -102,6 +102,7 @@ class PatternPreview(context:Context, private val interactive:Boolean=false):Vie
         selectById(chosen)
     }
     fun selectById(id:String?,notify:Boolean=true){
+        if(!notify&&id==selectedMark)return
         val p=panel?:return
         val mark=p.marks().firstOrNull{it.first==id&&markVisible(it.first)}
         selectedMark=mark?.first

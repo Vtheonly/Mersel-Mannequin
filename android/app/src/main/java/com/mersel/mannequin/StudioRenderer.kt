@@ -39,6 +39,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private var width=1
     private var height=1
     private var closed=false
+    private var dirtyFrames=12
+    fun requestFrame(count:Int=4){dirtyFrames=max(dirtyFrames,count)}
     private var current=StudioState()
     var az=0.0;private set
     var elevation=.035;private set
@@ -66,6 +68,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             override fun onNativeWindowChanged(s:Surface) {
                 swap?.let{engine.destroySwapChain(it)}
                 swap=engine.createSwapChain(s)
+                requestFrame(12)
             }
             override fun onDetachedFromSurface() {
                 swap?.let{engine.destroySwapChain(it);engine.flushAndWait()};swap=null
@@ -103,7 +106,9 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     }
     fun apply(s:StudioState) {
         if(closed)return
+        val previous=current
         current=s
+        requestFrame()
         val side=s.lesson==Lesson.SIDE
         val back=s.lesson==Lesson.BACK
         val front=s.lesson==Lesson.FRONT
@@ -154,7 +159,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
         }
         updateMarkHighlight(s)
-        updateCamera()
+        if(previous.lesson!=s.lesson || previous.compare!=s.compare || previous.boardOnly!=s.boardOnly ||
+            (s.boardOnly && previous.visiblePieces()!=s.visiblePieces()))updateCamera()
     }
     private fun updateMarkHighlight(s:StudioState) {
         val id=s.selectedMark
@@ -225,6 +231,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         zoom=if(current.boardOnly)1.0 else 1.5;updateCamera()
     }
     private fun updateCamera() {
+        requestFrame()
         val aspect=width.toDouble()/height
         val comparison=current.compare
         val shift=if(comparison) .59 else 0.0
@@ -245,6 +252,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     }
     fun pick(x:Float,y:Float) {
         if(closed)return
+        requestFrame(6)
         val requestedLesson=current.lesson
         val requestedPieces=current.visiblePieces()
         val requestedBoard=current.boardOnly
@@ -261,9 +269,11 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         }
     }
     fun frame(time:Long) {
-        if(closed||!ui.isReadyToRender)return
+        if(closed||!ui.isReadyToRender||dirtyFrames<=0)return
         val s=swap?:return
-        if(renderer.beginFrame(s,time)){renderer.render(view);renderer.endFrame()}
+        if(renderer.beginFrame(s,time)){
+            renderer.render(view);renderer.endFrame();dirtyFrames--
+        }
     }
     fun close() {
         if(closed)return
