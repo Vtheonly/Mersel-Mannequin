@@ -54,18 +54,27 @@ class RenderEvidenceTest {
     }
 
     private fun toggle(scenario: ActivityScenario<MainActivity>, name: String, enabled: Boolean) {
+        var expand=false
+        scenario.onActivity { activity ->
+            expand=!views(activity).filterIsInstance<Switch>().single { it.text.toString()==name }.isShown
+        }
+        if(expand)press(scenario,"Tools")
         scenario.onActivity { activity ->
             val control=views(activity).filterIsInstance<Switch>().single { it.text.toString()==name }
+            check(control.isShown) { "Switch hidden: $name" }
             // CompoundButton can toggle even when performClick reports no click listener.
             if(control.isChecked!=enabled) control.performClick()
             check(control.isChecked==enabled)
         }
         settle()
+        if(expand)press(scenario,"Done")
     }
 
     private fun press(scenario: ActivityScenario<MainActivity>, name: String) {
         scenario.onActivity { activity ->
-            check(views(activity).filterIsInstance<Button>().single { it.text.toString()==name }.performClick())
+            val control=views(activity).filterIsInstance<Button>().single { it.text.toString()==name }
+            check(control.isShown) { "Button hidden: $name" }
+            check(control.performClick())
         }
         settle()
     }
@@ -179,6 +188,9 @@ class RenderEvidenceTest {
             toggle(scenario,"Compare",true)
             capture(scenario,"09-back-comparison")
             select(scenario,0,3)
+            // Regression: the matching-piece switch must exist, be reachable, and change state.
+            toggle(scenario,"Show matching pieces",false)
+            toggle(scenario,"Show matching pieces",true)
             for(panel in panels.indices) {
                 select(scenario,2,panel)
                 for(progress in listOf(0,25,50,75,100)) {
