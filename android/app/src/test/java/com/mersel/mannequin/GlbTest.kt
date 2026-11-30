@@ -22,6 +22,15 @@ class GlbTest {
             val v=views.getJSONObject(i);assertTrue(v.getInt("byteOffset")+v.getInt("byteLength")<=binarySize)
         }
         assertEquals(panels.size,parts.count{p->panels.any{p.name=="panel-"+it.id}})
+        for(color in listOf(SurfaceColor.PAPER,SurfaceColor.PAPER_ALT)) {
+            val material=j.getJSONArray("materials").getJSONObject(color.ordinal)
+            assertTrue(material.getJSONObject("extensions").has("KHR_materials_unlit"))
+        }
+        for(panel in panels) {
+            val selected=parts.filter{it.name.startsWith("panel-"+panel.id+"-selection-")}
+            assertEquals(4,selected.size)
+            assertTrue(selected.all{it.color==SurfaceColor.PIECE_SELECT && it.morphs.size==4})
+        }
         assertEquals(8,parts.count{it.name.startsWith("pin-")})
         assertEquals(16,parts.count{it.morphs.size==5})
     }

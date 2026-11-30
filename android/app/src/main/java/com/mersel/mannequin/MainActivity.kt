@@ -36,7 +36,7 @@ class MainActivity:Activity() {
     private val ink=Color.rgb(28,43,40)
     private val accent=Color.rgb(22,102,88)
     private val muted=Color.rgb(92,109,105)
-    private val background=Color.rgb(244,246,245)
+    private val workspaceBg=Color.rgb(244,246,245)
     private val border=Color.rgb(216,225,221)
     private lateinit var reference:Switch
     private lateinit var compare:Switch
@@ -59,10 +59,10 @@ class MainActivity:Activity() {
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor=background
-        window.navigationBarColor=background
+        window.statusBarColor=workspaceBg
+        window.navigationBarColor=workspaceBg
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val root=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setBackgroundColor(background);setPadding(dp(12),dp(8),dp(12),dp(8))}
+        val root=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setBackgroundColor(workspaceBg);setPadding(dp(12),dp(8),dp(12),dp(8))}
         setContentView(root)
         // Respect status/navigation bar insets on Android 15's edge-to-edge layout.
         root.setOnApplyWindowInsetsListener { v,insets->
