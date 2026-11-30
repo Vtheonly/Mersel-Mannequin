@@ -76,10 +76,16 @@ object Form {
         return y to th
     }
     fun pin(y: Double, theta: Double, depth: Double=.012): Pair<V,V> {
+        require(depth.isFinite() && depth >= 0.0)
         val p=point(y,theta); val n=normal(y,theta)
         val tangent=(point(y,theta+.001)-point(y,theta-.001)).unit()
-        val tip=p-n*depth
-        val head=p+n*.052+tangent*.028
+        // Both ends lie on one oblique axis through the intended surface anchor.
+        // Depth is measured along the local surface normal, not along the shaft.
+        val axis=n*.052+tangent*.028
+        val normalTravel=axis.dot(n)
+        require(normalTravel > 1e-12)
+        val tip=p-axis*(depth/normalTravel)
+        val head=p+axis
         return tip to head
     }
 }

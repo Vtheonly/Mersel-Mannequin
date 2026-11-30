@@ -37,6 +37,19 @@ class GeometryTest {
         assertEquals(-.012,(tip-p).dot(n),1e-8)
         assertTrue((head-p).dot(n)>.04)
     }
+    @Test fun pinAxisPassesThroughAnchorAtEverySample() {
+        val anchors=mutableListOf(Form.neck to (-PI/2-.14),.605 to (-PI/2+.02),-.02 to -PI/2,-.48 to -PI/2)
+        for(y in Form.levels) for(i in 0..63) anchors += y to i*PI/32
+        for((y,t) in anchors) for(depth in listOf(0.0,.004,.012,.02)) {
+            val p=Form.point(y,t); val n=Form.normal(y,t)
+            val (tip,head)=Form.pin(y,t,depth)
+            val axis=head-tip
+            assertEquals(0.0,(p-tip).cross(axis).norm()/axis.norm(),1e-10)
+            assertEquals(-depth,(tip-p).dot(n),1e-10)
+            assertTrue((head-p).dot(n)>.04)
+            assertTrue((p-tip).dot(head-p)>=-1e-12)
+        }
+    }
     @Test fun panelsHaveMatchingTopologyAndFlatPlanes() {
         for(panel in panels) {
             val a=panel.surfaceMesh();val b=panel.surfaceMesh(true)
