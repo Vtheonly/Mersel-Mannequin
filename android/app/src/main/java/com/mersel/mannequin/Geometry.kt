@@ -151,53 +151,88 @@ fun sphere(c:V,r:Double)=grid(20,12,{u,v->
     val a=u*2*PI; val b=(v-.5)*PI
     c+V(sin(a)*cos(b),sin(b),cos(a)*cos(b))*r
 })
-data class Panel(val id:String,val title:String,val bottom:Double,val top:Double,val start:Double,val end:Double,val shoulder:Boolean=false,val princess:Boolean=false) {
+data class Panel(
+    val id:String,val title:String,val bottom:Double,val top:Double,val start:Double,val end:Double,
+    val shoulder:Boolean=false,val princess:Boolean=false,
+    val set:String=id,val boardAngle:Double=(start+end)/2,val boardX:Double=0.0,
+    val curvedStart:Boolean=false,val curvedEnd:Boolean=false,val waistDart:Boolean=false
+) {
+    private fun seam(y:Double):Double = if(start>=PI || end>PI) Form.princess(y) else
+        .43+.18*smooth((y+.02)/.65)+.17*smooth((-.02-y)/.65)
     fun theta(u:Double,y:Double):Double {
-        val a=if(princess) Form.princess(y) else start
-        return a+(end-a)*u
+        val a=if(princess||curvedStart) seam(y) else start
+        val b=if(curvedEnd) seam(y) else end
+        return a+(b-a)*u
     }
     fun height(u:Double,v:Double):Double {
         val t=top-(if(shoulder) .15*sin(u*PI*.5).pow(4) else 0.0)
         return bottom+(t-bottom)*v
     }
-    fun wrapped(u:Double,v:Double,lift:Double=.018):V {
+    val middle get()=boardAngle
+    val radial get()=V(sin(boardAngle),0.0,cos(boardAngle))
+    val across get()=V(cos(boardAngle),0.0,-sin(boardAngle))
+    fun wrapped(u:Double,v:Double,lift:Double=.014):V {
         val y=height(u,v)
         return Form.surface(y,theta(u,y),lift)
     }
-    val middle get()=(start+end)/2
-    /** Arc-length cross sections, not a certified flat sewing pattern. */
+    val layout:PatternLayout by lazy { PatternLayout.solve(this) }
     fun flat(u:Double,v:Double,lift:Double=0.0):V {
-        val y=height(u,v)
-        fun arc(a:Double,b:Double):Double {
-            var length=0.0; var p=Form.point(y,theta(a,y))
-            for(i in 1..24){val q=Form.point(y,theta(a+(b-a)*i/24,y));length+=(q-p).norm();p=q}
-            return length
-        }
-        val width=arc(0.0,1.0)
-        val x=arc(0.0,u)-width/2
-        val normal=V(sin(middle),0.0,cos(middle))
-        val right=V(cos(middle),0.0,-sin(middle))
-        return normal*(.85+lift)+right*x+V(0.0,y,0.0)
+        val q=layout.sample(u,v)
+        return radial*(.90+lift)+across*(q.x+boardX)+V(0.0,q.y,0.0)
     }
-    fun surfaceMesh(flat:Boolean=false)=grid(28,38,{u,v->if(flat) flat(u,v) else wrapped(u,v)})
+    fun stage(u:Double,v:Double,progress:Double,lift:Double=0.0):V {
+        val t=progress.coerceIn(0.0,1.0)
+        val a=wrapped(u,v,.014+lift)
+        val b=flat(u,v,lift)
+        // Detach before bending; all panels in a set move out toward the same board.
+        val separation=radial*.20
+        if(t<=.25) return a+separation*smooth(t/.25)
+        val f=smooth((t-.25)/.75)
+        return (a+separation).mix(b,f)+radial*(.11*sin(PI*f))
+    }
+    fun surfaceMesh(flat:Boolean=false)=meshAt(if(flat) 1.0 else 0.0)
+    fun meshAt(t:Double)=grid(PatternLayout.NX,PatternLayout.NY,{u,v->stage(u,v,t)})
     fun marks():List<Pair<String,(Double)->Pair<Double,Double>>> {
         val m=mutableListOf<Pair<String,(Double)->Pair<Double,Double>>>()
         m.add("edge-bottom" to {t:Double->t to 0.0})
         m.add("edge-top" to {t:Double->t to 1.0})
         m.add("edge-center" to {t:Double->0.0 to t})
         m.add("edge-side" to {t:Double->1.0 to t})
-        m.add("grainline" to {t:Double->.5 to (.08+.84*t)})
+        m.add("grainline" to {t:Double->.5 to (.12+.76*t)})
+        m.add("grain-arrow-a" to {t:Double->(.5-.035*t) to (.88-.05*t)})
+        m.add("grain-arrow-b" to {t:Double->(.5+.035*t) to (.88-.05*t)})
         Form.levels.forEachIndexed { i,h -> if(h>bottom+.02 && h<top-(if(shoulder) .15 else 0.0)-.02) {
-            m.add("level-"+i to {t:Double->t to ((h-bottom)/(height(t,1.0)-bottom))})
+            val at:(Double)->Pair<Double,Double>={u->u to ((h-bottom)/(height(u,1.0)-bottom))}
+            m.add("level-"+i to at)
+            // Matching notch strokes on each seam. These are construction marks, not seam allowances.
+            m.add("notch-"+i+"-a" to {t:Double->at(.06*t)})
+            m.add("notch-"+i+"-b" to {t:Double->at(1-.06*t)})
         } }
+        if(waistDart) {
+            m.add("dart-a" to {t:Double->(.36+.14*t) to (.03+.48*t)})
+            m.add("dart-b" to {t:Double->(.64-.14*t) to (.03+.48*t)})
+        }
         return m
     }
 }
 val panels=listOf(
-    Panel("front","Front bodice",-.02,.742,0.0,PI/2,true),
-    Panel("back","Back bodice",-.02,.742,PI,PI*1.5,true),
-    Panel("skirt","Skirt quarter",-.81,-.02,0.0,PI/2),
-    Panel("princess","Back princess panel",-.48,.62,PI+.27,PI*1.5,princess=true),
-    Panel("side","Side balance panel",-.65,.46,-PI*.73,-PI*.27)
+    Panel("front","Front bodice · right",-.02,.742,0.0,PI/2,true,set="Front bodice",boardAngle=0.0,boardX=.43,waistDart=true),
+    Panel("back","Back bodice · right",-.02,.742,PI,PI*1.5,true,set="Back bodice",boardAngle=PI,boardX=.43,waistDart=true),
+    Panel("skirt","Skirt front · right",-.81,-.02,0.0,PI/2,set="Front skirt",boardAngle=0.0,boardX=.48),
+    Panel("princess","Back princess · side",-.48,.62,PI+.27,PI*1.5,princess=true,set="Back princess",boardAngle=PI+.65,boardX=.36),
+    Panel("side","Side balance panel",-.65,.46,-PI*.73,-PI*.27,set="Side balance"),
+    Panel("frontLeft","Front bodice · left",-.02,.742,-PI/2,0.0,true,set="Front bodice",boardAngle=0.0,boardX=-.43,waistDart=true),
+    Panel("backLeft","Back bodice · left",-.02,.742,PI/2,PI,true,set="Back bodice",boardAngle=PI,boardX=-.43,waistDart=true),
+    Panel("skirtLeft","Skirt front · left",-.81,-.02,-PI/2,0.0,set="Front skirt",boardAngle=0.0,boardX=-.48),
+    Panel("skirtBack","Skirt back · right",-.81,-.02,PI,PI*1.5,set="Back skirt",boardAngle=PI,boardX=.48),
+    Panel("skirtBackLeft","Skirt back · left",-.81,-.02,PI/2,PI,set="Back skirt",boardAngle=PI,boardX=-.48),
+    Panel("princessCenter","Back princess · center",-.48,.62,PI,PI+.85,set="Back princess",boardAngle=PI+.65,boardX=-.36,curvedEnd=true),
+    Panel("frontPrincessCenter","Front princess · center",-.02,.62,0.0,.9,set="Front princess",boardAngle=.65,boardX=-.36,curvedEnd=true),
+    Panel("frontPrincessSide","Front princess · side",-.02,.62,.43,PI/2,set="Front princess",boardAngle=.65,boardX=.36,curvedStart=true),
+    Panel("yokeUpper","Back yoke · upper",.44,.70,PI,PI*1.5,set="Back yoke",boardAngle=PI+.65,boardX=-.43),
+    Panel("yokeLower","Back yoke · lower",-.02,.44,PI,PI*1.5,set="Back yoke",boardAngle=PI+.65,boardX=.43),
+    Panel("waistbandFront","Waistband · front",-.07,.05,-PI/2,PI/2,set="Waistband",boardAngle=0.0,boardX=0.0),
+    Panel("hipPanel","High hip panel",-.48,-.02,-PI/2,0.0,set="Hip study"),
+    Panel("bustPanel","Bust shaping study",.18,.49,0.0,.85,set="Bust study",waistDart=true)
 )
 fun smooth(t:Double):Double { val x=t.coerceIn(0.0,1.0);return x*x*(3-2*x) }

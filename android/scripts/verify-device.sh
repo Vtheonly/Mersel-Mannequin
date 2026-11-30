@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -uo pipefail
 mkdir -p visual-evidence
-gradle --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.mersel.mannequin.RenderEvidenceTest
-status=$?
+gradle --no-daemon assembleDebug assembleDebugAndroidTest || exit $?
+adb install -r app/build/outputs/apk/debug/app-debug.apk || exit $?
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit $?
+adb shell am instrument -w -r -e class com.mersel.mannequin.RenderEvidenceTest com.mersel.mannequin.test/androidx.test.runner.AndroidJUnitRunner | tee visual-evidence/instrumentation.txt
+status=${PIPESTATUS[0]}
 adb logcat -d > visual-evidence/logcat.txt || true
-adb pull /sdcard/Android/data/com.mersel.mannequin/files/visual-evidence/. visual-evidence/ || true
-if [ "$status" -ne 0 ]; then exit "$status"; fi
+adb exec-out run-as com.mersel.mannequin tar -C files/visual-evidence -cf - . > visual-evidence/screenshots.tar
+tar -xf visual-evidence/screenshots.tar -C visual-evidence || true
+if [ "$status" -ne 0 ] || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' visual-evidence/instrumentation.txt; then exit 1; fi
 count=$(find visual-evidence -name '*-viewport.png' | wc -l)
-if [ "$count" -ne 34 ]; then
-  echo "Expected 34 viewport captures; got $count"
+if [ "$count" -ne 99 ]; then
+  echo "Expected 99 viewport captures; got $count"
   exit 1
 fi

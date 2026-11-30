@@ -120,12 +120,20 @@ class RenderEvidenceTest {
                 val latch=CountDownLatch(1)
                 PixelCopy.request(surface,bitmap,{ code -> result=code; latch.countDown() },Handler(Looper.getMainLooper()))
                 check(latch.await(5,TimeUnit.SECONDS)) { "PixelCopy timeout" }
-                if(result==PixelCopy.SUCCESS) break
+                if(result==PixelCopy.SUCCESS) {
+                    var low=255;var high=0
+                    for(j in 0..12)for(i in 0..12) {
+                        val p=bitmap.getPixel(i*(width-1)/12,j*(height-1)/12)
+                        val l=(((p shr 16) and 255)+((p shr 8) and 255)+(p and 255))/3
+                        low=min(low,l);high=max(high,l)
+                    }
+                    if(high-low>=20 || attempt==10)break
+                }
                 SystemClock.sleep(250)
             }
             check(result==PixelCopy.SUCCESS) { "PixelCopy failed: $result" }
             val context=instrumentation.targetContext
-            val dir=File(requireNotNull(context.getExternalFilesDir(null)),"visual-evidence").apply { mkdirs() }
+            val dir=File(context.filesDir,"visual-evidence").apply { mkdirs() }
             File(dir,"$name-viewport.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
             val full=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
             try {
@@ -171,7 +179,7 @@ class RenderEvidenceTest {
             toggle(scenario,"Compare",true)
             capture(scenario,"09-back-comparison")
             select(scenario,0,3)
-            for(panel in 0..4) {
+            for(panel in panels.indices) {
                 select(scenario,2,panel)
                 for(progress in listOf(0,25,50,75,100)) {
                     scrub(scenario,progress)

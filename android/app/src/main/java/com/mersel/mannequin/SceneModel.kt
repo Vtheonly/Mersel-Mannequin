@@ -14,9 +14,14 @@ data class StudioState(
     val reference:Boolean=false,
     val compare:Boolean=false,
     val panel:Int=0,
-    val unfold:Float=0f
+    val pieceProgress:Map<Int,Float> = emptyMap(),
+    val showSet:Boolean=true
 ) {
-    init { require(bands.size==4 && selected in 0..3 && panel in panels.indices && unfold in 0f..1f) }
+    val unfold get()=pieceProgress[panel]?:0f
+    init { require(bands.size==4 && selected in 0..3 && panel in panels.indices && pieceProgress.all{it.key in panels.indices && it.value in 0f..1f}) }
+    fun withUnfold(value:Float)=copy(pieceProgress=pieceProgress+(panel to value))
+    fun visiblePieces()=panels.indices.filter{it==panel || (showSet && panels[it].set==panels[panel].set)}
+    fun unfoldSet(value:Float)=copy(pieceProgress=pieceProgress+visiblePieces().associateWith{value})
     fun edit(f:(BandState)->BandState)=copy(bands=bands.mapIndexed { i,b -> if(i==selected) f(b) else b })
     fun correct()=copy(bands=List(4){BandState()})
     fun incorrect()=copy(bands=List(4){if(lesson==Lesson.BACK) BandState(gap=1f) else BandState(tilt=1f)})
@@ -26,7 +31,8 @@ enum class SurfaceColor(val rgba:FloatArray,val unlit:Boolean=false,val metallic
     STEEL(floatArrayOf(.36f,.39f,.41f,1f),metallic=.6f,rough=.35f),
     RED(floatArrayOf(.67f,.017f,.023f,1f),true),
     DARK(floatArrayOf(.027f,.024f,.022f,1f),true),
-    PAPER(floatArrayOf(.72f,.80f,.69f,1f),true),
+    PAPER(floatArrayOf(.67f,.80f,.85f,1f),false,rough=.92f),
+    PAPER_ALT(floatArrayOf(.90f,.73f,.49f,1f),false,rough=.92f),
     PAPER_EDGE(floatArrayOf(.13f,.23f,.19f,1f),true),
     GRAIN(floatArrayOf(.22f,.12f,.52f,1f),true),
     SELECT(floatArrayOf(.95f,.47f,.035f,1f),true)
@@ -88,17 +94,18 @@ object SceneModel {
         val out=staticParts().toMutableList()
         out+=references()
         for(i in 0..3) for(h in 0..1){out+=bandParts(i,h,false);out+=bandParts(i,h,true)}
-        panels.forEach { panel->
-            val a=panel.surfaceMesh();val b=panel.surfaceMesh(true)
-            val lifted=grid(28,38,{u,v->panel.wrapped(u,v,.24)})
-            out+=Part("panel-"+panel.id,a,SurfaceColor.PAPER,listOf(b,lifted))
+        panels.forEachIndexed { index,panel->
+            val frames=listOf(.25,.50,.75,1.0)
+            val a=panel.surfaceMesh()
+            val color=if(panels.take(index).count{it.set==panel.set}%2==0) SurfaceColor.PAPER else SurfaceColor.PAPER_ALT
+            out+=Part("panel-"+panel.id,a,color,frames.map{panel.meshAt(it)})
             panel.marks().forEach { (id,path)->
-                fun m(flat:Boolean,lift:Boolean=false)=tube(52,.0037){t->
+                fun m(progress:Double)=tube(36,.0026){t->
                     val (u,v)=path(t)
-                    if(flat) panel.flat(u,v,.012) else panel.wrapped(u,v,if(lift) .252 else .03)
+                    panel.stage(u,v,progress,.009)
                 }
-                val color=if(id.startsWith("edge")) SurfaceColor.PAPER_EDGE else if(id=="grainline") SurfaceColor.GRAIN else SurfaceColor.RED
-                out+=Part("panel-"+panel.id+"-"+id,m(false),color,listOf(m(true),m(false,true)))
+                val ink=if(id.startsWith("edge")||id.startsWith("notch")) SurfaceColor.PAPER_EDGE else if(id.startsWith("grain")) SurfaceColor.GRAIN else SurfaceColor.RED
+                out+=Part("panel-"+panel.id+"-"+id,m(0.0),ink,frames.map{m(it)})
             }
         }
         return out

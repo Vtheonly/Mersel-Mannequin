@@ -55,7 +55,9 @@ object Glb {
                     require(t.p.size==m.p.size && t.indices.contentEquals(m.indices))
                     val delta=t.p.indices.map { t.p[it]-m.p[it] }
                     val ai=accessor(vectors(delta),delta.size,"VEC3",5126,34962,delta)
-                    targets.put(obj("POSITION" to ai))
+                    val dn=t.n.indices.map { t.n[it]-m.n[it] }
+                    val ni=accessor(vectors(dn),dn.size,"VEC3",5126,34962)
+                    targets.put(obj("POSITION" to ai,"NORMAL" to ni))
                 }
                 prim.put("targets",targets);mesh.put("weights",JSONArray(List(p.morphs.size){0.0}))
             }

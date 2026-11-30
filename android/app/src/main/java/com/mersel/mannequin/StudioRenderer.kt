@@ -10,7 +10,7 @@ import com.google.android.filament.gltfio.*
 import java.nio.ByteBuffer
 import kotlin.math.*
 
-class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private val selected:(Int)->Unit) {
+class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private val selected:(Int)->Unit, private val selectedPanel:(Int)->Unit) {
     private val engine=Engine.create()
     private val scene=engine.createScene()
     private val view=engine.createView()
@@ -98,9 +98,10 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             if(!name.startsWith("a-")&&!name.startsWith("b-"))continue
             val second=name.startsWith("b-")
             val part=name.substring(2)
+            val panelIndex=if(part.startsWith("panel-")) panels.indexOfFirst{part=="panel-"+it.id || part.startsWith("panel-"+it.id+"-")} else -1
             val show=when {
                 second&&!s.compare->false
-                part.startsWith("panel-")->pattern&&part.startsWith("panel-"+panels[s.panel].id).let{it && (part=="panel-"+panels[s.panel].id || part.startsWith("panel-"+panels[s.panel].id+"-"))}
+                part.startsWith("panel-")->pattern&&panelIndex in s.visiblePieces()
                 part=="neck"->front||back
                 part=="front-center"->front
                 part=="back-center"||part=="princess"->back
@@ -122,10 +123,13 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
             visibility(name,show)
             if(pattern&&show&&part.startsWith("panel-")) {
-                val t=s.unfold.toDouble()
-                val flat=if(t<.3) 0.0 else smooth((t-.3)/.7)
-                val lift=if(t<.3) smooth(t/.3) else 1-flat
-                weights(name,floatArrayOf(flat.toFloat(),lift.toFloat()))
+                val frame=(s.pieceProgress[panelIndex]?:0f)*4
+                val i=frame.toInt().coerceAtMost(4)
+                val f=frame-i
+                val w=FloatArray(4)
+                if(i>0)w[i-1]=1-f
+                if(i<4)w[i]=f
+                weights(name,w)
             }
         }
         updateCamera()
@@ -141,7 +145,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         val shift=if(comparison) .59 else 0.0
         translate("primary",-cos(az)*shift,sin(az)*shift)
         translate("comparison",cos(az)*shift,-sin(az)*shift)
-        val span=if(comparison) 2.2 else if(current.lesson==Lesson.PATTERN) 2.0 else 1.2
+        val span=if(comparison) 2.2 else if(current.lesson==Lesson.PATTERN) 2.55 else 1.2
         val half=max(1.51,span/2/aspect)/zoom
         camera.setProjection(Camera.Projection.ORTHO,-half*aspect,half*aspect,-half,half,.1,30.0)
         val distance=6.0
@@ -155,6 +159,10 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
                 val name=asset.getName(hit.renderable).orEmpty()
                 val match=Regex("a-(?:band|selected)-(\\d)-[01]").matchEntire(name)
                 match?.groupValues?.get(1)?.toIntOrNull()?.let(selected)
+                if(current.lesson==Lesson.PATTERN && name.startsWith("a-panel-")) {
+                    val i=panels.indexOfFirst{name=="a-panel-"+it.id || name.startsWith("a-panel-"+it.id+"-")}
+                    if(i>=0)selectedPanel(i)
+                }
             }
         }
     }

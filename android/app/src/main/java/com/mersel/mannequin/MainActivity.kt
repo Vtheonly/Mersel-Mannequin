@@ -24,6 +24,8 @@ class MainActivity:Activity() {
     private lateinit var lessonPicker:Spinner
     private lateinit var bandPicker:Spinner
     private lateinit var panelPicker:Spinner
+    private lateinit var showSet:Switch
+    private lateinit var patternMetrics:TextView
     private lateinit var reference:Switch
     private lateinit var compare:Switch
     private lateinit var visible:Switch
@@ -70,7 +72,7 @@ class MainActivity:Activity() {
         val scroll=ScrollView(this).apply{isFillViewport=false}
         val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         scroll.addView(controls)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,dp(275)))
+        root.addView(scroll,LinearLayout.LayoutParams(-1,dp(220)))
         info=text("",14,false);controls.addView(info)
         editGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(editGroup)
         val switches=row()
@@ -91,17 +93,26 @@ class MainActivity:Activity() {
         editGroup.addView(presets)
         paperGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(paperGroup)
         panelPicker=spinner(panels.map{it.title});paperGroup.addView(panelPicker)
-        unfold=slider(paperGroup,"Wrapped ↔ flat paper",100){p->apply(state.copy(unfold=p/100f))}
+        showSet=Switch(this).apply{text="Show matching pieces"}
+        paperGroup.addView(showSet)
+        patternMetrics=text("",12,false);paperGroup.addView(patternMetrics)
+        unfold=slider(paperGroup,"Wrapped ↔ flat paper",100){p->apply(state.withUnfold(p/100f))}
         val paperButtons=row()
         button(paperButtons,"Unfold"){animatePaper(1f)}
         button(paperButtons,"Drape"){animatePaper(0f)}
         paperGroup.addView(paperButtons)
+        val groupButtons=row()
+        button(groupButtons,"Flatten set"){animator?.cancel();commit(state.unfoldSet(1f))}
+        button(groupButtons,"Wrap set"){animator?.cancel();commit(state.unfoldSet(0f))}
+        button(groupButtons,"Pause"){if(animator?.isPaused==true)animator?.resume() else animator?.pause()}
+        paperGroup.addView(groupButtons)
+        showSet.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(showSet=v))}
         val history=row();button(history,"Undo"){if(undo.isNotEmpty()){redo.addLast(state);apply(undo.removeLast())}}
         button(history,"Redo"){if(redo.isNotEmpty()){undo.addLast(state);apply(redo.removeLast())}}
         controls.addView(history)
         listen(lessonPicker){i->val l=Lesson.entries[i];commit(state.copy(lesson=l,reference=false,compare=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}
         listen(bandPicker){i->apply(state.copy(selected=i))}
-        listen(panelPicker){i->commit(state.copy(panel=i,unfold=0f));renderer?.reset(panels[i].middle)}
+        listen(panelPicker){i->if(i!=state.panel){animator?.cancel();commit(state.copy(panel=i));renderer?.reset(panels[i].middle)}}
         reference.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(reference=v))}
         compare.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(compare=v))}
         visible.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.edit{it.copy(visible=v)})}
@@ -113,8 +124,11 @@ class MainActivity:Activity() {
                 val buffer=Glb.create(SceneModel.all())
                 runOnUiThread {
                     if(!closed)try{
-                        renderer=StudioRenderer(surface,buffer){i->apply(state.copy(selected=i))}
+                        renderer=StudioRenderer(surface,buffer,{i->apply(state.copy(selected=i))},{i->
+                            animator?.cancel();commit(state.copy(panel=i))
+                        })
                         renderer?.apply(state)
+                        sync()
                         renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)
                         status.text="Interactive 3D • drag to rotate • pinch to zoom"
                     }catch(e:Exception){status.text="3D initialization failed: "+(e.message?:e.javaClass.simpleName)}
@@ -157,6 +171,11 @@ class MainActivity:Activity() {
         reference.isChecked=state.reference;compare.isChecked=state.compare;visible.isChecked=b.visible
         tilt.progress=(100+100*b.tilt).roundToInt();gap.progress=(100*b.gap).roundToInt();raise.progress=(100+100*b.raise).roundToInt()
         unfold.progress=(state.unfold*100).roundToInt()
+        showSet.isChecked=state.showSet
+        if(state.lesson==Lesson.PATTERN && renderer!=null) {
+            val p=panels[state.panel];val l=p.layout
+            patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,l.width,l.height)
+        }
         val p=state.lesson==Lesson.PATTERN
         editGroup.visibility=if(p)View.GONE else View.VISIBLE
         paperGroup.visibility=if(p)View.VISIBLE else View.GONE
@@ -165,7 +184,7 @@ class MainActivity:Activity() {
             Lesson.FRONT->"Neckline and center front. Reference restores waist and hip lines."
             Lesson.SIDE->"Inspect the level tapes. Reference shows the anchored pins and side seam."
             Lesson.BACK->"Compare meeting and disconnected tape endpoints. Select a level to edit."
-            Lesson.PATTERN->"Follow the same outline, grainline and balance marks from paper to form. Educational approximation, not a cutting template."
+            Lesson.PATTERN->"Tap a paper piece or choose it below. Flatten independently or as a set. Reported distortion is measured; not a validated cutting pattern."
         }
         syncing=false
     }
@@ -173,7 +192,7 @@ class MainActivity:Activity() {
         animator?.cancel();remember()
         animator=ValueAnimator.ofFloat(state.unfold,target).apply{
             duration=2400;interpolator=AccelerateDecelerateInterpolator()
-            addUpdateListener{apply(state.copy(unfold=it.animatedValue as Float))}
+            addUpdateListener{apply(state.withUnfold(it.animatedValue as Float))}
             start()
         }
     }

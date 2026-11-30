@@ -15,7 +15,7 @@ class GlbTest {
         for(i in 0 until views.length()) {
             val v=views.getJSONObject(i);assertTrue(v.getInt("byteOffset")+v.getInt("byteLength")<=binarySize)
         }
-        assertEquals(5,parts.count{p->panels.any{p.name=="panel-"+it.id}})
+        assertEquals(panels.size,parts.count{p->panels.any{p.name=="panel-"+it.id}})
         assertEquals(8,parts.count{it.name.startsWith("pin-")})
         assertEquals(16,parts.count{it.morphs.size==5})
     }

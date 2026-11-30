@@ -55,7 +55,7 @@ class GeometryTest {
             val a=panel.surfaceMesh();val b=panel.surfaceMesh(true)
             assertEquals(a.p.size,b.p.size);assertArrayEquals(a.indices,b.indices)
             val n=V(sin(panel.middle),0.0,cos(panel.middle))
-            b.p.forEach { assertEquals(.85,it.dot(n),1e-8) }
+            b.p.forEach { assertEquals(.90,it.dot(n),1e-8) }
             panel.marks().forEach { (_,path)-> for(i in 0..20) {
                 val (u,v)=path(i/20.0);assertTrue(u in 0.0..1.0);assertTrue(v in 0.0..1.0)
             } }
@@ -86,6 +86,27 @@ class GeometryTest {
                 assertTrue((m.n[j]-m.n[samples*7+j]).norm()<1e-9)
             }
         }
+    }
+    @Test fun flatteningReducesMetricErrorAndPreservesOrientation() {
+        for(panel in panels) {
+            val l=panel.layout
+            assertTrue(panel.id,l.rms<=l.initialRms+1e-10)
+            assertTrue(panel.id,l.minAreaRatio>.079)
+            assertTrue(panel.id,l.width>0 && l.height>0 && l.maximum.isFinite())
+            for(t in listOf(0.0,.25,.5,.75,1.0)) {
+                val mesh=panel.meshAt(t)
+                assertTrue(panel.id,mesh.p.all{it.x.isFinite() && it.y.isFinite() && it.z.isFinite()})
+            }
+        }
+    }
+    @Test fun groupPiecesKeepIndependentProgress() {
+        val s=StudioState(lesson=Lesson.PATTERN,panel=0)
+        assertTrue(s.visiblePieces().size>1)
+        val a=s.withUnfold(.6f)
+        val b=a.copy(panel=s.visiblePieces().last()).withUnfold(.2f)
+        assertEquals(.6f,b.pieceProgress[0]!!,0f)
+        assertEquals(.2f,b.unfold,0f)
+        assertTrue(b.unfoldSet(1f).visiblePieces().all{b.unfoldSet(1f).pieceProgress[it]==1f})
     }
     @Test fun triangleWindingOutward() {
         val m=torso()
