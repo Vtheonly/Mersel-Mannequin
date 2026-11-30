@@ -10,6 +10,12 @@ class GlbTest {
         val len=b.int;assertEquals(0x4e4f534a,b.int)
         val bytes=ByteArray(len);b.get(bytes);val j=JSONObject(String(bytes))
         assertEquals(parts.size,j.getJSONArray("meshes").length())
+        assertEquals(2,j.getJSONArray("images").length())
+        val body=j.getJSONArray("meshes").getJSONObject(parts.indexOfFirst{it.name=="body"})
+        assertTrue(body.getJSONArray("primitives").getJSONObject(0).getJSONObject("attributes").has("TEXCOORD_0"))
+        val linen=j.getJSONArray("materials").getJSONObject(SurfaceColor.LINEN.ordinal)
+        assertTrue(linen.has("normalTexture"))
+        assertTrue(linen.getJSONObject("pbrMetallicRoughness").has("baseColorTexture"))
         val views=j.getJSONArray("bufferViews")
         val binarySize=b.int;assertEquals(0x004e4942,b.int);assertEquals(binarySize,b.remaining())
         for(i in 0 until views.length()) {

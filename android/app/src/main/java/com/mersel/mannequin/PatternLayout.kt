@@ -10,7 +10,8 @@ import kotlin.math.*
  */
 class PatternLayout private constructor(
     private val p:List<V>,val initialRms:Double,val rms:Double,val maximum:Double,
-    val width:Double,val height:Double,val minAreaRatio:Double
+    val width:Double,val height:Double,val minAreaRatio:Double,
+    val wrappedArea:Double,val flatArea:Double,val seamErrors:List<Double>
 ) {
     fun sample(u:Double,v:Double):V {
         val x=u.coerceIn(0.0,1.0)*NX;val y=v.coerceIn(0.0,1.0)*NY
@@ -83,7 +84,15 @@ class PatternLayout private constructor(
             val originalCenter=(panel.bottom+panel.top)/2
             val center=V((minX+maxX)/2,(minY+maxY)/2-originalCenter,0.0)
             val maxErr=edges.values.maxOf{e->abs((p[e.a]-p[e.b]).norm()/e.len-1)}
-            return PatternLayout(p.map{it-center},sqrt(initial),sqrt(current),maxErr,maxX-minX,maxY-minY,areaRatio(p))
+            fun area(q:List<V>)=(mesh.indices.indices step 3).sumOf{i->
+                val a=q[mesh.indices[i]];val b=q[mesh.indices[i+1]];val c=q[mesh.indices[i+2]]
+                (b-a).cross(c-a).norm()/2
+            }
+            fun seamLength(q:List<V>,ids:List<Int>)=ids.zipWithNext().sumOf{(a,b)->(q[b]-q[a]).norm()}
+            val seams=listOf((0..NX).toList(),(0..NX).map{NY*(NX+1)+it},
+                (0..NY).map{it*(NX+1)},(0..NY).map{it*(NX+1)+NX})
+            val errors=seams.map{seamLength(p,it)/seamLength(mesh.p,it)-1}
+            return PatternLayout(p.map{it-center},sqrt(initial),sqrt(current),maxErr,maxX-minX,maxY-minY,areaRatio(p),area(mesh.p),area(p),errors)
         }
     }
 }

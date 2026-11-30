@@ -243,8 +243,8 @@ data class Panel(
             val at:(Double)->Pair<Double,Double> = {u->u to ((h-bottom)/(height(u,1.0)-bottom))}
             m.add("level-"+i to at)
             // Matching notch strokes on each seam. These are construction marks, not seam allowances.
-            m.add("notch-"+i+"-a" to {t:Double->at(.06*t)})
-            m.add("notch-"+i+"-b" to {t:Double->at(1-.06*t)})
+            m.add("notch-"+i+"-a" to {t:Double->val(u,v)=at(.04*t);u to (v+.025*t).coerceAtMost(1.0)})
+            m.add("notch-"+i+"-b" to {t:Double->val(u,v)=at(1-.04*t);u to (v+.025*t).coerceAtMost(1.0)})
         } }
         if(waistDart) {
             m.add("dart-a" to {t:Double->(.36+.14*t) to (.03+.48*t)})

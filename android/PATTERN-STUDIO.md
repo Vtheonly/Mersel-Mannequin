@@ -4,3 +4,5 @@ The solver builds a triangulated wrapped panel, initializes a planar layout from
 New CI checks cover non-increasing metric error, positive flat triangle areas, finite stage coordinates, matching topology and independent per-piece state. The device workflow now keeps the APK installed until screenshots are extracted; screenshots require manual review.
 
 Second pass: a dedicated orthographic 2D board hides the form and fits the packed patterns. Pieces are packed by their solved widths with a fixed model-unit gap rather than manually guessed positions. Surface markings use barycentric coordinates on the corresponding triangle. A revised nonuniform profile interpolation, smoothly blended side anatomy, closed torso caps and revised lit materials/lighting improve the geometry and visual starting point. Device visual quality remains unverified.
+
+Third pass: embedded procedural linen color and tangent-space normal maps with repeating UVs, seam-length and surface-area distortion indicators, non-overlapping notch guides, and cached Filament visibility/morph updates. These are engineering changes requiring an actual rendered comparison, not a visual quality certification.

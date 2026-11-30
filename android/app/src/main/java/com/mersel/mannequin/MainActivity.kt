@@ -110,7 +110,10 @@ class MainActivity:Activity() {
         button(inspectButtons,"2D board"){animator?.cancel();commit(state.unfoldSet(1f).copy(boardOnly=true));renderer?.reset(panels[state.panel].boardAngle)}
         button(inspectButtons,"3D form"){animator?.cancel();commit(state.copy(boardOnly=false));renderer?.reset(panels[state.panel].boardAngle)}
         paperGroup.addView(inspectButtons)
-        showSet.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(showSet=v))}
+        showSet.setOnCheckedChangeListener{_,v->if(!syncing){
+            val next=state.copy(showSet=v)
+            commit(if(next.boardOnly)next.unfoldSet(1f) else next)
+        }}
         val history=row();button(history,"Undo"){if(undo.isNotEmpty()){redo.addLast(state);apply(undo.removeLast())}}
         button(history,"Redo"){if(redo.isNotEmpty()){undo.addLast(state);apply(redo.removeLast())}}
         controls.addView(history)
@@ -183,7 +186,7 @@ class MainActivity:Activity() {
         showSet.isChecked=state.showSet
         if(state.lesson==Lesson.PATTERN && renderer!=null) {
             val p=panels[state.panel];val l=p.layout
-            patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,l.width,l.height)
+            patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nArea change: %+.1f%% · worst seam: %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,100*(l.flatArea/l.wrappedArea-1),100*l.seamErrors.maxOf{kotlin.math.abs(it)},l.width,l.height)
         }
         val p=state.lesson==Lesson.PATTERN
         editGroup.visibility=if(p)View.GONE else View.VISIBLE

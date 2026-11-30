@@ -93,6 +93,7 @@ class GeometryTest {
             assertTrue(panel.id,l.rms<=l.initialRms+1e-10)
             assertTrue(panel.id,l.minAreaRatio>.079)
             assertTrue(panel.id,l.width>0 && l.height>0 && l.maximum.isFinite())
+            assertTrue(panel.id,l.flatArea>0 && l.wrappedArea>0 && l.seamErrors.size==4 && l.seamErrors.all{it.isFinite()})
             for(t in listOf(0.0,.25,.5,.75,1.0)) {
                 val mesh=panel.meshAt(t)
                 assertTrue(panel.id,mesh.p.all{it.x.isFinite() && it.y.isFinite() && it.z.isFinite()})

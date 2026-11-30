@@ -25,6 +25,9 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private val rm=engine.renderableManager
     private val tm=engine.transformManager
     private val entities=mutableMapOf<String,Int>()
+    private val visibilityCache=mutableMapOf<String,Boolean>()
+    private val weightCache=mutableMapOf<String,FloatArray>()
+    private val panelEntityIndices=mutableMapOf<String,Int>()
     private val lights=mutableListOf<Int>()
     private val ui=UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
     private var swap:SwapChain?=null
@@ -43,6 +46,9 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         asset.releaseSourceData()
         scene.addEntities(asset.entities)
         asset.entities.forEach { e -> asset.getName(e)?.let{entities[it]=e} }
+        entities.keys.filter{it.startsWith("a-panel-")}.forEach{name->
+            panelEntityIndices[name]=panels.indexOfFirst{name=="a-panel-"+it.id || name.startsWith("a-panel-"+it.id+"-")}
+        }
         view.scene=scene
         view.camera=camera
         camera.setExposure(16f,1f/125f,100f)
@@ -74,14 +80,16 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         scene.addEntity(e);lights+=e
     }
     private fun visibility(name:String,show:Boolean) {
+        if(visibilityCache[name]==show)return
         val e=entities[name]?:return
         val i=rm.getInstance(e)
-        if(i!=0)rm.setLayerMask(i,255,if(show) 1 else 0)
+        if(i!=0){rm.setLayerMask(i,255,if(show) 1 else 0);visibilityCache[name]=show}
     }
     private fun weights(name:String,values:FloatArray) {
+        if(weightCache[name]?.contentEquals(values)==true)return
         val e=entities[name]?:return
         val i=rm.getInstance(e)
-        if(i!=0)rm.setMorphWeights(i,values,0)
+        if(i!=0){rm.setMorphWeights(i,values,0);weightCache[name]=values}
     }
     private fun translate(name:String,x:Double,z:Double) {
         val e=entities[name]?:return
@@ -95,15 +103,16 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         val back=s.lesson==Lesson.BACK
         val front=s.lesson==Lesson.FRONT
         val pattern=s.lesson==Lesson.PATTERN
+        val pieces=if(pattern)s.visiblePieces().toSet() else emptySet()
         for(name in entities.keys) {
             if(!name.startsWith("a-")&&!name.startsWith("b-"))continue
             val second=name.startsWith("b-")
             val part=name.substring(2)
-            val panelIndex=if(part.startsWith("panel-")) panels.indexOfFirst{part=="panel-"+it.id || part.startsWith("panel-"+it.id+"-")} else -1
+            val panelIndex=panelEntityIndices[name]?:-1
             val show=when {
                 second&&!s.compare->false
                 pattern&&s.boardOnly&&!part.startsWith("panel-")->false
-                part.startsWith("panel-")->pattern&&panelIndex in s.visiblePieces()
+                part.startsWith("panel-")->pattern&&panelIndex in pieces
                 part=="neck"->front||back
                 part=="front-center"->front
                 part=="back-center"||part=="princess"->back

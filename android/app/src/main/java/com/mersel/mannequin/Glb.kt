@@ -30,6 +30,17 @@ object Glb {
             }
             val i=access.length();access.put(a);return i
         }
+        val images=JSONArray()
+        fun image(bytes0:ByteArray):Int {
+            while(bytes.size()%4!=0)bytes.write(0)
+            val offset=bytes.size();bytes.write(bytes0)
+            val i=views.length()
+            views.put(obj("buffer" to 0,"byteOffset" to offset,"byteLength" to bytes0.size))
+            val id=images.length();images.put(obj("bufferView" to i,"mimeType" to "image/png"))
+            return id
+        }
+        val textures=arr(obj("sampler" to 0,"source" to image(WeaveTexture.color())),
+            obj("sampler" to 0,"source" to image(WeaveTexture.normal())))
         val primary=JSONArray();val secondary=JSONArray()
         nodes.put(obj("name" to "primary","children" to primary))
         nodes.put(obj("name" to "comparison","children" to secondary))
@@ -37,6 +48,10 @@ object Glb {
         SurfaceColor.entries.forEach { c->
             val o=obj("name" to c.name,"doubleSided" to true,"pbrMetallicRoughness" to obj(
                 "baseColorFactor" to JSONArray(c.rgba.toList()),"metallicFactor" to c.metallic,"roughnessFactor" to c.rough))
+            if(c==SurfaceColor.LINEN) {
+                o.getJSONObject("pbrMetallicRoughness").put("baseColorTexture",obj("index" to 0))
+                o.put("normalTexture",obj("index" to 1,"scale" to .65))
+            }
             if(c.unlit)o.put("extensions",obj("KHR_materials_unlit" to JSONObject()))
             mats.put(o)
         }
@@ -47,7 +62,19 @@ object Glb {
             val normal=accessor(vectors(ns),ns.size,"VEC3",5126,34962)
             val idx=ByteBuffer.allocate(m.indices.size*4).order(ByteOrder.LITTLE_ENDIAN).apply{m.indices.forEach{putInt(it)}}.array()
             val ia=accessor(idx,m.indices.size,"SCALAR",5125,34963)
-            val prim=obj("attributes" to obj("POSITION" to pos,"NORMAL" to normal),"indices" to ia,"material" to p.color.ordinal,"mode" to 4)
+            val attributes=obj("POSITION" to pos,"NORMAL" to normal)
+            if(p.color==SurfaceColor.LINEN) {
+                val uv=ByteBuffer.allocate(m.p.size*8).order(ByteOrder.LITTLE_ENDIAN)
+                m.p.forEachIndexed{i,v->
+                    if(p.name=="body") {
+                        uv.putFloat((i%97)/96f*14f);uv.putFloat((i/97)/104f*18f)
+                    } else {
+                        uv.putFloat((v.x*16).toFloat());uv.putFloat((v.z*16).toFloat())
+                    }
+                }
+                attributes.put("TEXCOORD_0",accessor(uv.array(),m.p.size,"VEC2",5126,34962))
+            }
+            val prim=obj("attributes" to attributes,"indices" to ia,"material" to p.color.ordinal,"mode" to 4)
             val mesh=obj("name" to p.name,"primitives" to arr(prim))
             if(p.morphs.isNotEmpty()){
                 val targets=JSONArray()
@@ -74,6 +101,7 @@ object Glb {
         val doc=obj("asset" to obj("version" to "2.0","generator" to "Mersel native geometry"),
             "scene" to 0,"scenes" to arr(obj("nodes" to arr(0,1))),"nodes" to nodes,"meshes" to meshes,
             "materials" to mats,"accessors" to access,"bufferViews" to views,"buffers" to arr(obj("byteLength" to bin.size)),
+            "images" to images,"textures" to textures,"samplers" to arr(obj("wrapS" to 10497,"wrapT" to 10497,"magFilter" to 9729,"minFilter" to 9987)),
             "extensionsUsed" to arr("KHR_materials_unlit"))
         val json=doc.toString().toByteArray(Charsets.UTF_8)
         val padded=(json.size+3)/4*4
