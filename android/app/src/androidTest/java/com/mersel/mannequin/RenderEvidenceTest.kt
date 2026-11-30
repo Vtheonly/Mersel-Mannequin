@@ -162,6 +162,34 @@ class RenderEvidenceTest {
         } finally { bitmap.recycle() }
     }
 
+    private fun inspectAndReturn(scenario: ActivityScenario<MainActivity>) {
+        fun progress():Int {
+            var value=-1
+            scenario.onActivity { activity ->
+                value=views(activity).filterIsInstance<SeekBar>().single {
+                    it.contentDescription=="Wrapped ↔ flat paper"
+                }.progress
+            }
+            return value
+        }
+        val before=progress()
+        press(scenario,"Inspect pattern")
+        val root=requireNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+        check(root.findAccessibilityNodeInfosByText("PATTERN INSPECTOR").isNotEmpty()) {
+            "Pattern inspector was not opened"
+        }
+        val dir=File(instrumentation.targetContext.filesDir,"visual-evidence").apply { mkdirs() }
+        val screenshot=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try {
+            File(dir,"pattern-inspector-screen.png").outputStream().use {
+                check(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))
+            }
+        } finally { screenshot.recycle() }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        settle()
+        check(progress()==before) { "Opening inspector changed the paper progress" }
+    }
+
     @Test fun captureLessonAndPatternStates() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             awaitRenderer(scenario)
@@ -196,6 +224,7 @@ class RenderEvidenceTest {
                 for(progress in listOf(0,25,50,75,100)) {
                     scrub(scenario,progress)
                     capture(scenario,"panel-$panel-progress-$progress")
+                    if(panel==0 && progress==50)inspectAndReturn(scenario)
                 }
             }
         }
