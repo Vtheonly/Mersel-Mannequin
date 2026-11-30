@@ -29,6 +29,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private val weightCache=mutableMapOf<String,FloatArray>()
     private val panelEntityIndices=mutableMapOf<String,Int>()
     private val lights=mutableListOf<Int>()
+    private val ambient=IndirectLight.Builder().irradiance(1,floatArrayOf(1f,1f,1f)).intensity(26000f).build(engine)
     private val ui=UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
     private var swap:SwapChain?=null
     private var width=1
@@ -52,11 +53,11 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         view.scene=scene
         view.camera=camera
         camera.setExposure(16f,1f/125f,100f)
-        renderer.clearOptions=Renderer.ClearOptions().apply { clear=true;clearColor=floatArrayOf(.76f,.79f,.81f,1f) }
-        light(-.55f,-.8f,-.7f,85000f)
-        light(.65f,-.4f,.65f,42000f)
-        light(-.65f,-.15f,.3f,26000f)
-        light(.0f,.8f,-.2f,11000f)
+        scene.indirectLight=ambient
+        view.antiAliasing=View.AntiAliasing.FXAA
+        renderer.clearOptions=Renderer.ClearOptions().apply { clear=true;clearColor=floatArrayOf(.82f,.85f,.86f,1f) }
+        // One directional key plus omnidirectional SH fill, rather than competing suns.
+        light(-.55f,-.8f,-.7f,65000f)
         ui.renderCallback=object:UiHelper.RendererCallback {
             override fun onNativeWindowChanged(s:Surface) {
                 swap?.let{engine.destroySwapChain(it)}
@@ -112,7 +113,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             val show=when {
                 second&&!s.compare->false
                 pattern&&s.boardOnly&&!part.startsWith("panel-")->false
-                part.startsWith("panel-")->pattern&&panelIndex in pieces
+                part.startsWith("panel-")->pattern&&panelIndex in pieces && (!part.contains("-selection-") || panelIndex==s.panel)
                 part=="neck"->front||back
                 part=="front-center"->front
                 part=="back-center"||part=="princess"->back
@@ -152,9 +153,22 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         az=if(current.boardOnly)panels[current.panel].boardAngle else azimuth
         elevation=if(current.boardOnly)0.0 else .035
         zoom=1.0;aimY=if(current.boardOnly)(panels[current.panel].bottom+panels[current.panel].top)/2 else -.12
-        aimX=0.0;aimZ=0.0;updateCamera()
+        aimX=0.0;aimZ=0.0
+        if(current.boardOnly) {
+            val pieces=current.visiblePieces().map{panels[it]}
+            val left=pieces.minOf{it.flatOffset-it.layout.width/2};val right=pieces.maxOf{it.flatOffset+it.layout.width/2}
+            val center=panels[current.panel].across*((left+right)/2)
+            aimX=center.x;aimZ=center.z;aimY=(pieces.maxOf{it.top}+pieces.minOf{it.bottom})/2
+        }
+        updateCamera()
     }
     fun focusBand(index:Int){aimY=Form.levels[index];zoom=2.0;updateCamera()}
+    fun focusPanel(index:Int){
+        val p=panels[index];val progress=(current.pieceProgress[index]?:0f).toDouble()
+        val center=p.stage(.5,.5,progress)
+        az=p.boardAngle;elevation=0.0;aimX=center.x;aimY=center.y;aimZ=center.z
+        zoom=if(current.boardOnly)1.0 else 1.5;updateCamera()
+    }
     private fun updateCamera() {
         val aspect=width.toDouble()/height
         val comparison=current.compare
@@ -199,6 +213,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         ui.detach()
         scene.removeEntities(asset.entities)
         loader.destroyAsset(asset)
+        scene.indirectLight=null
+        engine.destroyIndirectLight(ambient)
         resources.destroy()
         loader.destroy()
         provider.destroyMaterials()

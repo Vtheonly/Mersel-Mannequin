@@ -28,15 +28,16 @@ data class StudioState(
     fun incorrect()=copy(bands=List(4){if(lesson==Lesson.BACK) BandState(gap=1f) else BandState(tilt=1f)})
 }
 enum class SurfaceColor(val rgba:FloatArray,val unlit:Boolean=false,val metallic:Float=0f,val rough:Float=.85f) {
-    LINEN(floatArrayOf(.72f,.65f,.53f,1f),rough=.94f), WOOD(floatArrayOf(.42f,.19f,.055f,1f),rough=.45f),
-    STEEL(floatArrayOf(.36f,.39f,.41f,1f),metallic=.6f,rough=.35f),
+    LINEN(floatArrayOf(.91f,.79f,.62f,1f),rough=.94f), WOOD(floatArrayOf(.55f,.29f,.11f,1f),rough=.58f),
+    STEEL(floatArrayOf(.48f,.51f,.53f,1f),metallic=.18f,rough=.42f),
     RED(floatArrayOf(.67f,.017f,.023f,1f),true),
     DARK(floatArrayOf(.027f,.024f,.022f,1f),true),
-    PAPER(floatArrayOf(.67f,.80f,.85f,1f),false,rough=.92f),
-    PAPER_ALT(floatArrayOf(.90f,.73f,.49f,1f),false,rough=.92f),
+    PAPER(floatArrayOf(.83f,.93f,.96f,1f),true,rough=.92f),
+    PAPER_ALT(floatArrayOf(.98f,.89f,.72f,1f),true,rough=.92f),
     PAPER_EDGE(floatArrayOf(.13f,.23f,.19f,1f),true),
     GRAIN(floatArrayOf(.22f,.12f,.52f,1f),true),
-    SELECT(floatArrayOf(.95f,.47f,.035f,1f),true)
+    SELECT(floatArrayOf(.95f,.47f,.035f,1f),true),
+    PIECE_SELECT(floatArrayOf(.02f,.37f,.31f,1f),true)
 }
 data class Part(val name:String,val mesh:Mesh,val color:SurfaceColor,val morphs:List<Mesh> = emptyList())
 object SceneModel {
@@ -107,6 +108,13 @@ object SceneModel {
                 }
                 val ink=if(id.startsWith("edge")||id.startsWith("notch")) SurfaceColor.PAPER_EDGE else if(id.startsWith("grain")) SurfaceColor.GRAIN else SurfaceColor.RED
                 out+=Part("panel-"+panel.id+"-"+id,m(0.0),ink,frames.map{m(it)})
+                if(id.startsWith("edge")) {
+                    fun highlight(progress:Double)=tube(36,.0045){t->
+                        val (u,v)=path(t)
+                        panel.markPoint(u,v,progress)
+                    }
+                    out+=Part("panel-"+panel.id+"-selection-"+id,highlight(0.0),SurfaceColor.PIECE_SELECT,frames.map{highlight(it)})
+                }
             }
         }
         return out

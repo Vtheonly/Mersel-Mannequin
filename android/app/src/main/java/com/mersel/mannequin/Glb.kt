@@ -50,7 +50,7 @@ object Glb {
                 "baseColorFactor" to JSONArray(c.rgba.toList()),"metallicFactor" to c.metallic,"roughnessFactor" to c.rough))
             if(c==SurfaceColor.LINEN) {
                 o.getJSONObject("pbrMetallicRoughness").put("baseColorTexture",obj("index" to 0))
-                o.put("normalTexture",obj("index" to 1,"scale" to .65))
+                o.put("normalTexture",obj("index" to 1,"scale" to .42))
             }
             if(c.unlit)o.put("extensions",obj("KHR_materials_unlit" to JSONObject()))
             mats.put(o)
