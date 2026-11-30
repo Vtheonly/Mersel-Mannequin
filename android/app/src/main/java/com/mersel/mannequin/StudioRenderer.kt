@@ -244,7 +244,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     fun reset(azimuth:Double) {
         az=if(current.boardOnly)panels[current.panel].boardAngle else azimuth
         elevation=if(current.boardOnly)0.0 else .035
-        zoom=1.0;aimY=if(current.boardOnly)(panels[current.panel].bottom+panels[current.panel].top)/2 else -.12
+        zoom=1.0;aimY=if(current.boardOnly)(panels[current.panel].bottom+panels[current.panel].top)/2
+            else if(current.lesson==Lesson.GARMENT) .34 else -.12
         aimX=0.0;aimZ=0.0
         if(current.boardOnly) {
             val pieces=current.visiblePieces().map{panels[it]}
@@ -281,7 +282,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             val right=pieces.maxOf{it.flatOffset+it.layout.width/2}
             val h=pieces.maxOf{it.top}-pieces.minOf{it.bottom}
             maxOf(.35,(right-left+.18)/2/aspect,h/2+.14)/zoom
-        } else max(1.51,span/2/aspect)/zoom
+        } else if(current.lesson==Lesson.GARMENT) max(1.06,1.65/2/aspect)/zoom
+        else max(1.51,span/2/aspect)/zoom
         camera.setProjection(Camera.Projection.ORTHO,-half*aspect,half*aspect,-half,half,.1,30.0)
         val distance=6.0
         camera.lookAt(aimX+sin(az)*cos(elevation)*distance,aimY+sin(elevation)*distance,aimZ+cos(az)*cos(elevation)*distance,

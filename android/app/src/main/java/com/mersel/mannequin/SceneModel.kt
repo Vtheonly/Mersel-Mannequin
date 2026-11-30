@@ -55,10 +55,11 @@ enum class SurfaceColor(val rgba:FloatArray,val unlit:Boolean=false,val metallic
     GRAIN(floatArrayOf(.22f,.12f,.52f,1f),true),
     SELECT(floatArrayOf(.95f,.47f,.035f,1f),true),
     PIECE_SELECT(floatArrayOf(.02f,.37f,.31f,1f),true),
-    VELVET(floatArrayOf(.16f,.018f,.045f,1f),rough=.92f),
-    GOLD_THREAD(floatArrayOf(.95f,.62f,.16f,1f),metallic=.12f,rough=.52f)
+    VELVET(floatArrayOf(.23f,.024f,.055f,1f),rough=.84f),
+    GOLD_THREAD(floatArrayOf(.98f,.66f,.22f,1f),metallic=.22f,rough=.43f)
 }
-data class Part(val name:String,val mesh:Mesh,val color:SurfaceColor,val morphs:List<Mesh> = emptyList())
+data class Part(val name:String,val mesh:Mesh,val color:SurfaceColor,val morphs:List<Mesh> = emptyList(),
+    val uv:List<Pair<Double,Double>>?=null)
 object SceneModel {
     private fun staticParts():List<Part> {
         val wood=listOf(.888 to .001,.888 to .13,.907 to .153,.932 to .147,.945 to .10,.965 to .075,.995 to .071,1.013 to .082,1.035 to .082,1.052 to .06,1.15 to .09,1.19 to .091,1.205 to .065,1.21 to .001)

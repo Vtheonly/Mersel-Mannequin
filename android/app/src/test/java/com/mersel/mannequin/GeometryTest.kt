@@ -17,14 +17,48 @@ class GeometryTest {
             }
         }
     }
-    @Test fun karakouContainsSeparateFabricAndRaisedGoldGeometry() {
+    @Test fun karakouIsConnectedOpenFabricWithClearance() {
         val parts=Karakou.parts()
-        org.junit.Assert.assertEquals(3,parts.count{it.color==SurfaceColor.VELVET})
-        org.junit.Assert.assertTrue(parts.count{it.color==SurfaceColor.GOLD_THREAD}>=20)
-        org.junit.Assert.assertEquals(parts.size,parts.map{it.name}.distinct().size)
-        for(part in parts) {
-            org.junit.Assert.assertTrue(part.mesh.p.all{it.x.isFinite()&&it.y.isFinite()&&it.z.isFinite()})
-            org.junit.Assert.assertTrue(part.mesh.indices.isNotEmpty())
+        val cloth=parts.single{it.color==SurfaceColor.VELVET}
+        assertTrue(parts.any{it.color==SurfaceColor.GOLD_THREAD})
+        val mesh=cloth.mesh
+        assertEquals(mesh.p.size,cloth.uv!!.size)
+        val edges=mutableMapOf<Pair<Int,Int>,Int>()
+        val neighbors=Array(mesh.p.size){mutableSetOf<Int>()}
+        fun edge(a:Int,b:Int) {
+            neighbors[a]+=b;neighbors[b]+=a
+            val e=min(a,b) to max(a,b)
+            edges[e]=(edges[e]?:0)+1
+        }
+        for(i in mesh.indices.indices step 3){
+            val a=mesh.indices[i];val b=mesh.indices[i+1];val c=mesh.indices[i+2]
+            assertTrue((mesh.p[b]-mesh.p[a]).cross(mesh.p[c]-mesh.p[a]).norm()>1e-10)
+            edge(a,b);edge(b,c);edge(c,a)
+            val center=(mesh.p[a]+mesh.p[b]+mesh.p[c])*(1.0/3)
+            assertTrue("Triangle center intersects form",Karakou.radialClearance(center)>0.0)
+        }
+        assertTrue(edges.values.all{it in 1..2})
+        val seen=mutableSetOf<Int>();val queue=java.util.ArrayDeque<Int>()
+        queue.add(0)
+        while(queue.isNotEmpty()){val i=queue.removeFirst();if(seen.add(i))neighbors[i].forEach{queue.add(it)}}
+        assertEquals(mesh.p.size,seen.size)
+        val border=mutableMapOf<Int,MutableSet<Int>>()
+        for((e,count) in edges)if(count==1){
+            border.getOrPut(e.first){mutableSetOf()}.add(e.second)
+            border.getOrPut(e.second){mutableSetOf()}.add(e.first)
+        }
+        assertTrue(border.values.all{it.size==2})
+        val visited=mutableSetOf<Int>();var loops=0
+        for(i in border.keys)if(i !in visited){
+            loops++;queue.add(i)
+            while(queue.isNotEmpty()){val j=queue.removeFirst();if(visited.add(j))border.getValue(j).forEach{queue.add(it)}}
+        }
+        // Collar + front + hem form one perimeter, with two additional open cuffs.
+        assertEquals(3,loops)
+        for(p in mesh.p)assertTrue("Vertex penetrates form",Karakou.radialClearance(p)>=.0249)
+        for(part in parts){
+            assertTrue(part.mesh.p.all{it.x.isFinite()&&it.y.isFinite()&&it.z.isFinite()})
+            assertTrue(part.mesh.n.all{it.norm()>.9})
         }
     }
     @Test fun outwardNormals() {

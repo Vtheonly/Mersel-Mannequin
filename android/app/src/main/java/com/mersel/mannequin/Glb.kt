@@ -112,10 +112,10 @@ object Glb {
             if(p.color==SurfaceColor.LINEN || p.color==SurfaceColor.VELVET) {
                 val uv=ByteBuffer.allocate(m.p.size*8).order(ByteOrder.LITTLE_ENDIAN)
                 m.p.forEachIndexed{i,v->
-                    if(p.color==SurfaceColor.VELVET) {
-                        val columns=if(p.name=="garment-body")97 else 49
-                        uv.putFloat((i%columns).toFloat()/(columns-1)*12f)
-                        uv.putFloat((i/columns).toFloat()/(if(columns==97)70 else 52)*10f)
+                    if(p.uv!=null) {
+                        require(p.uv.size==m.p.size)
+                        val (u,w)=p.uv[i]
+                        uv.putFloat(u.toFloat());uv.putFloat(w.toFloat())
                     } else if(p.name=="body") {
                         uv.putFloat((i%97)/96f*14f);uv.putFloat((i/97)/104f*18f)
                     } else {
