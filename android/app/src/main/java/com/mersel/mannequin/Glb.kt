@@ -14,6 +14,46 @@ object Glb {
     private fun vectors(v:List<V>):ByteArray=ByteBuffer.allocate(v.size*12).order(ByteOrder.LITTLE_ENDIAN).apply {
         v.forEach { putFloat(it.x.toFloat());putFloat(it.y.toFloat());putFloat(it.z.toFloat()) }
     }.array()
+    /** Independent, texture-free glTF probe. Five double-sided unlit triangles at z=0.
+     * Uses neither production mesh generation, texture generation nor morph targets.
+     * The normal renderer must show all five colors with its default front camera.
+     */
+    fun diagnosticProbe():ByteBuffer {
+        val colors=listOf(
+            floatArrayOf(.95f,.03f,.03f,1f),floatArrayOf(.03f,.65f,.05f,1f),
+            floatArrayOf(.04f,.12f,.95f,1f),floatArrayOf(.95f,.45f,.02f,1f),
+            floatArrayOf(.55f,.04f,.75f,1f))
+        val bytes=ByteBuffer.allocate(5*36).order(ByteOrder.LITTLE_ENDIAN)
+        val views=JSONArray();val access=JSONArray();val mats=JSONArray();val meshes=JSONArray();val nodes=JSONArray()
+        val centers=listOf(-.55 to .45,.55 to .45,0.0 to -.12,-.55 to -.69,.55 to -.69)
+        colors.forEachIndexed { i,color ->
+            val (x,y)=centers[i]
+            val points=listOf(V(x-.24,y-.20,0.0),V(x+.24,y-.20,0.0),V(x,y+.24,0.0))
+            bytes.put(vectors(points))
+            views.put(obj("buffer" to 0,"byteOffset" to i*36,"byteLength" to 36,"target" to 34962))
+            access.put(obj("bufferView" to i,"componentType" to 5126,"count" to 3,"type" to "VEC3",
+                "min" to arr(x-.24,y-.20,0.0),"max" to arr(x+.24,y+.24,0.0)))
+            mats.put(obj("doubleSided" to true,"pbrMetallicRoughness" to obj("baseColorFactor" to JSONArray(color.toList()),
+                "metallicFactor" to 0,"roughnessFactor" to 1),"extensions" to obj("KHR_materials_unlit" to JSONObject())))
+            meshes.put(obj("primitives" to arr(obj("attributes" to obj("POSITION" to i),"material" to i,"mode" to 4))))
+            nodes.put(obj("name" to if(i==0)"a-body" else "a-probe-"+i,"mesh" to i))
+        }
+        val doc=obj("asset" to obj("version" to "2.0"),"scene" to 0,
+            "scenes" to arr(obj("nodes" to arr(0,1,2,3,4))),"nodes" to nodes,"meshes" to meshes,
+            "materials" to mats,"accessors" to access,"bufferViews" to views,
+            "buffers" to arr(obj("byteLength" to bytes.capacity())),"extensionsUsed" to arr("KHR_materials_unlit"))
+        return encode(doc,bytes.array())
+    }
+    private fun encode(doc:JSONObject,bin:ByteArray):ByteBuffer {
+        val json=doc.toString().replace("\\/","/").toByteArray(Charsets.UTF_8)
+        val padded=(json.size+3)/4*4
+        val total=12+8+padded+8+bin.size
+        return ByteBuffer.allocateDirect(total).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putInt(0x46546c67);putInt(2);putInt(total)
+            putInt(padded);putInt(0x4e4f534a);put(json);repeat(padded-json.size){put(32.toByte())}
+            putInt(bin.size);putInt(0x004e4942);put(bin);flip()
+        }
+    }
     fun create(parts:List<Part>):ByteBuffer {
         val bytes=ByteArrayOutputStream()
         val views=JSONArray(); val access=JSONArray(); val meshes=JSONArray(); val nodes=JSONArray()
@@ -103,15 +143,7 @@ object Glb {
             "materials" to mats,"accessors" to access,"bufferViews" to views,"buffers" to arr(obj("byteLength" to bin.size)),
             "images" to images,"textures" to textures,"samplers" to arr(obj("wrapS" to 10497,"wrapT" to 10497,"magFilter" to 9729,"minFilter" to 9987)),
             "extensionsUsed" to arr("KHR_materials_unlit"))
-        // Android org.json escapes forward slashes. Filament's glTF parser looks up
-        // image MIME types literally, so image\/png fails texture-provider lookup.
-        val json=doc.toString().replace("\\/","/").toByteArray(Charsets.UTF_8)
-        val padded=(json.size+3)/4*4
-        val total=12+8+padded+8+bin.size
-        return ByteBuffer.allocateDirect(total).order(ByteOrder.LITTLE_ENDIAN).apply {
-            putInt(0x46546c67);putInt(2);putInt(total)
-            putInt(padded);putInt(0x4e4f534a);put(json);repeat(padded-json.size){put(32.toByte())}
-            putInt(bin.size);putInt(0x004e4942);put(bin);flip()
-        }
+        // Android org.json escapes forward slashes; the encoder normalizes MIME strings.
+        return encode(doc,bin)
     }
 }
