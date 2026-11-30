@@ -4,7 +4,8 @@ import kotlin.math.*
 
 enum class Lesson(val label:String,val az:Double) {
     FRONT("Front • center line",0.0), SIDE("Side • balance planes",-PI/2),
-    BACK("Back • matching lines",PI), PATTERN("Paper ↔ mannequin",0.0)
+    BACK("Back • matching lines",PI), PATTERN("Paper ↔ mannequin",0.0),
+    GARMENT("Karakou • garment preview",0.0)
 }
 data class BandState(val tilt:Float=0f,val gap:Float=0f,val raise:Float=0f,val visible:Boolean=true):java.io.Serializable {
     fun coordinates(level:Int,half:Int,u:Double)=Form.band(level,half,u,
@@ -53,7 +54,9 @@ enum class SurfaceColor(val rgba:FloatArray,val unlit:Boolean=false,val metallic
     PAPER_EDGE(floatArrayOf(.13f,.23f,.19f,1f),true),
     GRAIN(floatArrayOf(.22f,.12f,.52f,1f),true),
     SELECT(floatArrayOf(.95f,.47f,.035f,1f),true),
-    PIECE_SELECT(floatArrayOf(.02f,.37f,.31f,1f),true)
+    PIECE_SELECT(floatArrayOf(.02f,.37f,.31f,1f),true),
+    VELVET(floatArrayOf(.16f,.018f,.045f,1f),rough=.92f),
+    GOLD_THREAD(floatArrayOf(.95f,.62f,.16f,1f),metallic=.12f,rough=.52f)
 }
 data class Part(val name:String,val mesh:Mesh,val color:SurfaceColor,val morphs:List<Mesh> = emptyList())
 object SceneModel {
@@ -102,28 +105,31 @@ object SceneModel {
         }
         return out
     }
+    // One authoritative mesh function for the asset and CPU animation.
+    fun panelMesh(panel:Panel,suffix:String,progress:Double):Mesh {
+        if(suffix.isEmpty())return panel.meshAt(progress)
+        val highlight=suffix.startsWith("selection-")
+        val id=suffix.removePrefix("selection-")
+        val path=panel.marks().first{it.first==id}.second
+        return tube(36,if(highlight).0045 else .0026){t->
+            val(u,v)=path(t)
+            panel.markPoint(u,v,progress)
+        }
+    }
     fun all():List<Part> {
         val out=staticParts().toMutableList()
         out+=references()
+        out+=Karakou.parts()
         for(i in 0..3) for(h in 0..1){out+=bandParts(i,h,false);out+=bandParts(i,h,true)}
         panels.forEachIndexed { index,panel->
-            val frames=listOf(.25,.50,.75,1.0)
-            val a=panel.surfaceMesh()
+            val a=panelMesh(panel,"",0.0)
             val color=if(panels.take(index).count{it.set==panel.set}%2==0) SurfaceColor.PAPER else SurfaceColor.PAPER_ALT
-            out+=Part("panel-"+panel.id,a,color,frames.map{panel.meshAt(it)})
-            panel.marks().forEach { (id,path)->
-                fun m(progress:Double)=tube(36,.0026){t->
-                    val (u,v)=path(t)
-                    panel.markPoint(u,v,progress)
-                }
+            out+=Part("panel-"+panel.id,a,color)
+            panel.marks().forEach { (id,_)->
                 val ink=if(id.startsWith("edge")||id.startsWith("notch")) SurfaceColor.PAPER_EDGE else if(id.startsWith("grain")) SurfaceColor.GRAIN else SurfaceColor.RED
-                out+=Part("panel-"+panel.id+"-"+id,m(0.0),ink,frames.map{m(it)})
+                out+=Part("panel-"+panel.id+"-"+id,panelMesh(panel,id,0.0),ink)
                 if(id.startsWith("edge")) {
-                    fun highlight(progress:Double)=tube(36,.0045){t->
-                        val (u,v)=path(t)
-                        panel.markPoint(u,v,progress)
-                    }
-                    out+=Part("panel-"+panel.id+"-selection-"+id,highlight(0.0),SurfaceColor.PIECE_SELECT,frames.map{highlight(it)})
+                    out+=Part("panel-"+panel.id+"-selection-"+id,panelMesh(panel,"selection-"+id,0.0),SurfaceColor.PIECE_SELECT)
                 }
             }
         }

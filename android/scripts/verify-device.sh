@@ -17,7 +17,8 @@ adb exec-out run-as com.mersel.mannequin tar -C files/visual-evidence -cf - . > 
 tar -xf visual-evidence/screenshots.tar -C visual-evidence || true
 if [ "$status" -ne 0 ] || grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' visual-evidence/instrumentation.txt; then exit 1; fi
 count=$(find visual-evidence -name '*-viewport.png' | wc -l)
-if [ "$count" -ne 99 ]; then
-  echo "Expected 99 viewport captures; got $count"
+# 99 original product states + one independent probe + three garment views.
+if [ "$count" -ne 103 ]; then
+  echo "Expected 103 viewport captures; got $count"
   exit 1
 fi

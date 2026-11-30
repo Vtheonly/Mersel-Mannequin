@@ -4,9 +4,9 @@ import com.google.android.filament.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** Exact position updates for unlit balance-line tubes, retaining original pickable entities. */
+/** Shared unlit dynamic geometry for construction lines and paper panels. */
 internal class DynamicBand(
-    private val engine:Engine, rm:RenderableManager, instance:Int, mesh:Mesh
+    private val engine:Engine, private val rm:RenderableManager, private val instance:Int, mesh:Mesh
 ) {
     private val vertices=VertexBuffer.Builder().vertexCount(mesh.p.size).bufferCount(1)
         .attribute(VertexBuffer.VertexAttribute.POSITION,0,VertexBuffer.AttributeType.FLOAT3,0,60)
@@ -17,18 +17,29 @@ internal class DynamicBand(
         .build(engine)
     private val indices=IndexBuffer.Builder().indexCount(mesh.indices.size)
         .bufferType(IndexBuffer.Builder.IndexType.USHORT).build(engine)
+    private val vertexCount=mesh.p.size
     var state:BandState?=null
         private set
     init {
+        require(mesh.p.size<=65536){"Dynamic geometry exceeds 16-bit index range"}
         val data=ByteBuffer.allocateDirect(mesh.indices.size*2).order(ByteOrder.nativeOrder())
         mesh.indices.forEach{data.putShort(it.toShort())};data.flip()
         indices.setBuffer(engine,data)
         rm.setGeometryAt(instance,0,RenderableManager.PrimitiveType.TRIANGLES,vertices,indices)
-        rm.setAxisAlignedBoundingBox(instance,Box(0f,0f,0f,1f,1f,1f))
     }
     fun upload(mesh:Mesh,next:BandState) {
-        val data=ByteBuffer.allocateDirect(mesh.p.size*60).order(ByteOrder.nativeOrder())
-        mesh.p.forEach{p->
+        uploadInterpolated(mesh,mesh,0.0)
+        state=next
+    }
+    fun uploadInterpolated(a:Mesh,b:Mesh,f:Double) {
+        require(a.p.size==vertexCount && b.p.size==vertexCount && f in 0.0..1.0)
+        val data=ByteBuffer.allocateDirect(vertexCount*60).order(ByteOrder.nativeOrder())
+        var minX=Double.POSITIVE_INFINITY;var minY=minX;var minZ=minX
+        var maxX=Double.NEGATIVE_INFINITY;var maxY=maxX;var maxZ=maxX
+        for(i in 0 until vertexCount) {
+            val p=a.p[i].mix(b.p[i],f)
+            minX=minOf(minX,p.x);minY=minOf(minY,p.y);minZ=minOf(minZ,p.z)
+            maxX=maxOf(maxX,p.x);maxY=maxOf(maxY,p.y);maxZ=maxOf(maxZ,p.z)
             data.putFloat(p.x.toFloat()).putFloat(p.y.toFloat()).putFloat(p.z.toFloat())
             // Unlit, untextured band material: neutral tangent, white color, zero UVs.
             data.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(1f)
@@ -37,7 +48,9 @@ internal class DynamicBand(
         }
         data.flip()
         vertices.setBufferAt(engine,0,data)
-        state=next
+        rm.setAxisAlignedBoundingBox(instance,Box(
+            ((minX+maxX)/2).toFloat(),((minY+maxY)/2).toFloat(),((minZ+maxZ)/2).toFloat(),
+            ((maxX-minX)/2+.001).toFloat(),((maxY-minY)/2+.001).toFloat(),((maxZ-minZ)/2+.001).toFloat()))
     }
     fun close(){
         engine.destroyVertexBuffer(vertices)

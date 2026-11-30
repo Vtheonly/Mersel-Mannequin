@@ -133,7 +133,7 @@ object Glb {
                 children.put(nodes.length());nodes.put(obj("name" to name,"mesh" to mi))
             }
             node("a-"+p.name,primary)
-            if(!p.name.startsWith("panel-")&&!p.name.startsWith("selected-")&&!p.name.startsWith("pin-")&&!p.name.startsWith("corner-")&&!p.name.startsWith("badge-")&&!p.name.startsWith("equal-")) node("b-"+p.name,secondary)
+            if(!p.name.startsWith("garment-")&&!p.name.startsWith("panel-")&&!p.name.startsWith("selected-")&&!p.name.startsWith("pin-")&&!p.name.startsWith("corner-")&&!p.name.startsWith("badge-")&&!p.name.startsWith("equal-")) node("b-"+p.name,secondary)
         }
         // Set explicitly after children were filled (org.json holds references).
         while(bytes.size()%4!=0) bytes.write(0)

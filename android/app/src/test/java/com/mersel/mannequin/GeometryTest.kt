@@ -3,6 +3,30 @@ import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.*
 class GeometryTest {
+    @Test fun paperCpuFramesKeepTopologyAndFiniteCoordinates() {
+        for(panel in panels) {
+            val suffixes=listOf("","grainline","selection-edge-top")
+            for(suffix in suffixes) {
+                val base=SceneModel.panelMesh(panel,suffix,0.0)
+                for(step in 1..4) {
+                    val frame=SceneModel.panelMesh(panel,suffix,step/4.0)
+                    org.junit.Assert.assertTrue(base.indices.contentEquals(frame.indices))
+                    org.junit.Assert.assertEquals(base.p.size,frame.p.size)
+                    org.junit.Assert.assertTrue(frame.p.all{it.x.isFinite()&&it.y.isFinite()&&it.z.isFinite()})
+                }
+            }
+        }
+    }
+    @Test fun karakouContainsSeparateFabricAndRaisedGoldGeometry() {
+        val parts=Karakou.parts()
+        org.junit.Assert.assertEquals(3,parts.count{it.color==SurfaceColor.VELVET})
+        org.junit.Assert.assertTrue(parts.count{it.color==SurfaceColor.GOLD_THREAD}>=20)
+        org.junit.Assert.assertEquals(parts.size,parts.map{it.name}.distinct().size)
+        for(part in parts) {
+            org.junit.Assert.assertTrue(part.mesh.p.all{it.x.isFinite()&&it.y.isFinite()&&it.z.isFinite()})
+            org.junit.Assert.assertTrue(part.mesh.indices.isNotEmpty())
+        }
+    }
     @Test fun outwardNormals() {
         for(y in Form.levels) for(i in 0..63) {
             val t=i*PI/32

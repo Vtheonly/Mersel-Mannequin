@@ -253,6 +253,12 @@ class RenderEvidenceTest {
             capture(scenario,"08-back-incorrect")
             toggle(scenario,"Compare",true)
             capture(scenario,"09-back-comparison")
+            select(scenario,0,4)
+            capture(scenario,"garment-front")
+            press(scenario,"Side")
+            capture(scenario,"garment-side")
+            press(scenario,"Back")
+            capture(scenario,"garment-back")
             select(scenario,0,3)
             // Regression: the matching-piece switch must exist, be reachable, and change state.
             toggle(scenario,"Show matching pieces",false)

@@ -27,7 +27,10 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private val tm=engine.transformManager
     private val entities=mutableMapOf<String,Int>()
     private val visibilityCache=mutableMapOf<String,Boolean>()
-    private val weightCache=mutableMapOf<String,FloatArray>()
+    private val paperBuffers=mutableMapOf<String,DynamicBand>()
+    private val paperProgress=mutableMapOf<String,Float>()
+    private val paperFrames=mutableMapOf<String,Array<Mesh?>>()
+    private val frameCount=4
     private val bandBuffers=mutableMapOf<String,DynamicBand>()
     private val pinStates=mutableMapOf<Int,BandState>()
     private var highlightedMark:String?=null
@@ -121,11 +124,22 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         val i=rm.getInstance(e)
         if(i!=0){rm.setLayerMask(i,255,if(show) 1 else 0);visibilityCache[name]=show}
     }
-    private fun weights(name:String,values:FloatArray) {
-        if(weightCache[name]?.contentEquals(values)==true)return
-        val e=entities[name]?:return
-        val i=rm.getInstance(e)
-        if(i!=0){rm.setMorphWeights(i,values,0);weightCache[name]=values}
+    private fun updatePaper(name:String,panelIndex:Int,progress:Float) {
+        if(paperProgress[name]==progress)return
+        if(progress==0f && name !in paperBuffers)return // Asset already contains the wrapped mesh.
+        val entity=entities[name]?:return
+        val instance=rm.getInstance(entity)
+        if(instance==0)return
+        val panel=panels[panelIndex]
+        val suffix=name.removePrefix("a-panel-"+panel.id).removePrefix("-")
+        val cache=paperFrames.getOrPut(name){arrayOfNulls<Mesh>(frameCount+1)}
+        fun at(i:Int):Mesh=cache[i]?:SceneModel.panelMesh(panel,suffix,i.toDouble()/frameCount).also{cache[i]=it}
+        val frame=progress.toDouble().coerceIn(0.0,1.0)*frameCount
+        val lo=frame.toInt().coerceAtMost(frameCount);val hi=min(frameCount,lo+1)
+        val a=at(lo);val b=at(hi)
+        val dynamic=paperBuffers[name]?:DynamicBand(engine,rm,instance,a).also{paperBuffers[name]=it}
+        dynamic.uploadInterpolated(a,b,frame-lo)
+        paperProgress[name]=progress
     }
     private fun translate(name:String,x:Double,z:Double) {
         val e=entities[name]?:return
@@ -149,6 +163,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             val panelIndex=panelEntityIndices[name]?:-1
             val show=when {
                 second&&!s.compare->false
+                part.startsWith("garment-")->s.lesson==Lesson.GARMENT && !second
                 pattern&&s.boardOnly&&!part.startsWith("panel-")->false
                 part.startsWith("panel-")->pattern&&panelIndex in pieces && (!part.contains("-selection-") || panelIndex==s.panel)
                 part=="neck"->front||back
@@ -177,13 +192,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
             }
             visibility(name,show)
             if(pattern&&show&&part.startsWith("panel-")) {
-                val frame=(s.pieceProgress[panelIndex]?:0f)*4
-                val i=frame.toInt().coerceAtMost(4)
-                val f=frame-i
-                val w=FloatArray(4)
-                if(i>0)w[i-1]=1-f
-                if(i<4)w[i]=f
-                weights(name,w)
+                updatePaper(name,panelIndex,s.pieceProgress[panelIndex]?:0f)
             }
         }
         updateMarkHighlight(s)
@@ -359,6 +368,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         scene.removeEntities(asset.renderableEntities)
         loader.destroyAsset(asset)
         bandBuffers.values.forEach{it.close()};bandBuffers.clear()
+        paperBuffers.values.forEach{it.close()};paperBuffers.clear()
+        paperFrames.clear();paperProgress.clear()
         scene.indirectLight=null
         engine.destroyIndirectLight(ambient)
         resources.destroy()

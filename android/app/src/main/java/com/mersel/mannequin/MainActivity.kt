@@ -343,7 +343,7 @@ class MainActivity:Activity() {
         toolButton.text=if(toolsExpanded)"Done" else "Tools"
         toolButton.contentDescription=if(toolsExpanded)"Close additional tools" else "Open additional tools"
         if(!landscape){
-            val compact=if(state.lesson==Lesson.PATTERN)220 else 160
+            val compact=when(state.lesson){Lesson.PATTERN->220;Lesson.GARMENT->88;else->160}
             val available=workspace.height.takeIf{it>0}?:resources.displayMetrics.heightPixels
             val requested=if(toolsExpanded) min(dp(420),(available*.58).roundToInt()) else min(dp(compact),(available*.43).roundToInt())
             if(dock.layoutParams.height!=requested){dock.layoutParams=dock.layoutParams.apply{height=requested}}
@@ -450,7 +450,7 @@ class MainActivity:Activity() {
             }
         }
         val p=state.lesson==Lesson.PATTERN
-        editGroup.visibility=if(p)View.GONE else View.VISIBLE
+        editGroup.visibility=if(p||state.lesson==Lesson.GARMENT)View.GONE else View.VISIBLE
         paperGroup.visibility=if(p)View.VISIBLE else View.GONE
         compare.isEnabled=state.lesson!=Lesson.FRONT
         info.text=when(state.lesson){
@@ -458,6 +458,7 @@ class MainActivity:Activity() {
             Lesson.SIDE->"Balance lines"
             Lesson.BACK->"Back construction"
             Lesson.PATTERN->"Pattern · "+(state.unfold*100).roundToInt()+"% flat"
+            Lesson.GARMENT->"Karakou · illustrative velvet jacket"
         }
         syncDock()
         undoButton.isEnabled=undo.isNotEmpty();redoButton.isEnabled=redo.isNotEmpty()
@@ -511,7 +512,7 @@ class MainActivity:Activity() {
         val gesture=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent)=true
             override fun onSingleTapConfirmed(e:MotionEvent):Boolean{renderer?.pick(e.x,e.y);return true}
-            override fun onDoubleTap(e:MotionEvent):Boolean{if(state.lesson==Lesson.PATTERN)renderer?.focusPanel(state.panel) else renderer?.focusBand(state.selected);return true}
+            override fun onDoubleTap(e:MotionEvent):Boolean{if(state.lesson==Lesson.PATTERN)renderer?.focusPanel(state.panel) else if(state.lesson==Lesson.GARMENT)renderer?.reset(0.0) else renderer?.focusBand(state.selected);return true}
             override fun onScroll(e1:MotionEvent?,e2:MotionEvent,dx:Float,dy:Float):Boolean{
                 if(!scale.isInProgress&&e2.pointerCount==1)renderer?.orbit(-dx*.008,dy*.006)
                 return true
