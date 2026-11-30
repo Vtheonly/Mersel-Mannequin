@@ -149,6 +149,7 @@ class MainActivity:Activity() {
             setOnClickListener{openPatternInspector()}
         }
         advancedPaper.addView(preview,LinearLayout.LayoutParams(-1,dp(128)).apply{topMargin=dp(8);bottomMargin=dp(4)})
+        showSet=studioSwitch("Show matching pieces")
         advancedPaper.addView(showSet)
         val groupButtons=row()
         button(groupButtons,"Flatten set"){animateSet(1f)}
@@ -186,7 +187,7 @@ class MainActivity:Activity() {
                 runOnUiThread {
                     if(!closed)try{
                         renderer=StudioRenderer(surface,buffer,{i->apply(state.copy(selected=i))},{i->
-                            animator?.cancel();commit(state.copy(panel=i))
+                            apply(state.copy(panel=i))
                             openPatternInspector()
                         })
                         renderer?.apply(state)
@@ -255,7 +256,8 @@ class MainActivity:Activity() {
     }
     private fun openPatternInspector(){
         if(renderer==null || inspector?.isShowing==true)return
-        animator?.pause()
+        val resumeOnDismiss=animator?.takeIf{it.isRunning&&!it.isPaused}
+        resumeOnDismiss?.pause()
         val panel=panels[state.panel]
         val dialog=Dialog(this,android.R.style.Theme_Material_Light_NoActionBar)
         inspector=dialog
@@ -286,7 +288,10 @@ class MainActivity:Activity() {
         button(actions,"Back to 3D"){dialog.dismiss()}
         content.addView(actions)
         dialog.setContentView(content)
-        dialog.setOnDismissListener{inspector=null;if(animator?.isPaused==true&&running)animator?.resume()}
+        dialog.setOnDismissListener{
+            inspector=null
+            if(running && animator===resumeOnDismiss && resumeOnDismiss?.isPaused==true)resumeOnDismiss.resume()
+        }
         dialog.show()
         dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT)
         dialog.window?.statusBarColor=workspaceBg
