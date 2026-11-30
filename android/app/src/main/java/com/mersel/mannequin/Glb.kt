@@ -54,7 +54,7 @@ object Glb {
             putInt(bin.size);putInt(0x004e4942);put(bin);flip()
         }
     }
-    fun create(parts:List<Part>):ByteBuffer {
+    fun create(parts:List<Part>,includeComparison:Boolean=true):ByteBuffer {
         val bytes=ByteArrayOutputStream()
         val views=JSONArray(); val access=JSONArray(); val meshes=JSONArray(); val nodes=JSONArray()
         fun accessor(data:ByteArray,count:Int,type:String,component:Int,target:Int?=null,bounds:List<V>?=null):Int {
@@ -80,10 +80,12 @@ object Glb {
             return id
         }
         val textures=arr(obj("sampler" to 0,"source" to image(WeaveTexture.color())),
-            obj("sampler" to 0,"source" to image(WeaveTexture.normal())))
+            obj("sampler" to 0,"source" to image(WeaveTexture.normal())),
+            obj("sampler" to 0,"source" to image(WeaveTexture.velvetColor())),
+            obj("sampler" to 0,"source" to image(WeaveTexture.velvetNormal())))
         val primary=JSONArray();val secondary=JSONArray()
         nodes.put(obj("name" to "primary","children" to primary))
-        nodes.put(obj("name" to "comparison","children" to secondary))
+        if(includeComparison)nodes.put(obj("name" to "comparison","children" to secondary))
         val mats=JSONArray()
         SurfaceColor.entries.forEach { c->
             val o=obj("name" to c.name,"doubleSided" to true,"pbrMetallicRoughness" to obj(
@@ -91,6 +93,10 @@ object Glb {
             if(c==SurfaceColor.LINEN) {
                 o.getJSONObject("pbrMetallicRoughness").put("baseColorTexture",obj("index" to 0))
                 o.put("normalTexture",obj("index" to 1,"scale" to .42))
+            }
+            if(c==SurfaceColor.VELVET) {
+                o.getJSONObject("pbrMetallicRoughness").put("baseColorTexture",obj("index" to 2))
+                o.put("normalTexture",obj("index" to 3,"scale" to .24))
             }
             if(c.unlit)o.put("extensions",obj("KHR_materials_unlit" to JSONObject()))
             mats.put(o)
@@ -103,10 +109,14 @@ object Glb {
             val idx=ByteBuffer.allocate(m.indices.size*4).order(ByteOrder.LITTLE_ENDIAN).apply{m.indices.forEach{putInt(it)}}.array()
             val ia=accessor(idx,m.indices.size,"SCALAR",5125,34963)
             val attributes=obj("POSITION" to pos,"NORMAL" to normal)
-            if(p.color==SurfaceColor.LINEN) {
+            if(p.color==SurfaceColor.LINEN || p.color==SurfaceColor.VELVET) {
                 val uv=ByteBuffer.allocate(m.p.size*8).order(ByteOrder.LITTLE_ENDIAN)
                 m.p.forEachIndexed{i,v->
-                    if(p.name=="body") {
+                    if(p.color==SurfaceColor.VELVET) {
+                        val columns=if(p.name=="garment-body")97 else 49
+                        uv.putFloat((i%columns).toFloat()/(columns-1)*12f)
+                        uv.putFloat((i/columns).toFloat()/(if(columns==97)70 else 52)*10f)
+                    } else if(p.name=="body") {
                         uv.putFloat((i%97)/96f*14f);uv.putFloat((i/97)/104f*18f)
                     } else {
                         uv.putFloat((v.x*16).toFloat());uv.putFloat((v.z*16).toFloat())
@@ -133,13 +143,14 @@ object Glb {
                 children.put(nodes.length());nodes.put(obj("name" to name,"mesh" to mi))
             }
             node("a-"+p.name,primary)
-            if(!p.name.startsWith("garment-")&&!p.name.startsWith("panel-")&&!p.name.startsWith("selected-")&&!p.name.startsWith("pin-")&&!p.name.startsWith("corner-")&&!p.name.startsWith("badge-")&&!p.name.startsWith("equal-")) node("b-"+p.name,secondary)
+            if(includeComparison&&!p.name.startsWith("garment-")&&!p.name.startsWith("panel-")&&!p.name.startsWith("selected-")&&!p.name.startsWith("pin-")&&!p.name.startsWith("corner-")&&!p.name.startsWith("badge-")&&!p.name.startsWith("equal-")) node("b-"+p.name,secondary)
         }
+        if(includeComparison && secondary.length()==0)nodes.getJSONObject(1).remove("children")
         // Set explicitly after children were filled (org.json holds references).
         while(bytes.size()%4!=0) bytes.write(0)
         val bin=bytes.toByteArray()
         val doc=obj("asset" to obj("version" to "2.0","generator" to "Mersel native geometry"),
-            "scene" to 0,"scenes" to arr(obj("nodes" to arr(0,1))),"nodes" to nodes,"meshes" to meshes,
+            "scene" to 0,"scenes" to arr(obj("nodes" to if(includeComparison)arr(0,1) else arr(0))),"nodes" to nodes,"meshes" to meshes,
             "materials" to mats,"accessors" to access,"bufferViews" to views,"buffers" to arr(obj("byteLength" to bin.size)),
             "images" to images,"textures" to textures,"samplers" to arr(obj("wrapS" to 10497,"wrapT" to 10497,"magFilter" to 9729,"minFilter" to 9987)),
             "extensionsUsed" to arr("KHR_materials_unlit"))

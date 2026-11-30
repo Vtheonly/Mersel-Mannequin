@@ -28,6 +28,13 @@ jobs:
         with:
           gradle-version: "8.9"
       - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+        env:
+          KARAKOU_EXPORT_DIR: ${{ github.workspace }}/android/app/build/garment-exports
+      - uses: actions/upload-artifact@v4
+        with:
+          name: karakou-glb-models
+          path: android/app/build/garment-exports/*.glb
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

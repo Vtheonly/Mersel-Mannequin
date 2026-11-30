@@ -13,7 +13,10 @@ class GlbTest {
         assertFalse(raw.contains("image\\/png"))
         val j=JSONObject(raw)
         assertEquals(parts.size,j.getJSONArray("meshes").length())
-        assertEquals(2,j.getJSONArray("images").length())
+        assertEquals(4,j.getJSONArray("images").length())
+        val velvet=j.getJSONArray("materials").getJSONObject(SurfaceColor.VELVET.ordinal)
+        assertTrue(velvet.has("normalTexture"))
+        assertTrue(velvet.getJSONObject("pbrMetallicRoughness").has("baseColorTexture"))
         val body=j.getJSONArray("meshes").getJSONObject(parts.indexOfFirst{it.name=="body"})
         assertTrue(body.getJSONArray("primitives").getJSONObject(0).getJSONObject("attributes").has("TEXCOORD_0"))
         val linen=j.getJSONArray("materials").getJSONObject(SurfaceColor.LINEN.ordinal)
@@ -46,6 +49,25 @@ class GlbTest {
         val bands=parts.filter{it.name.startsWith("band-")||it.name.startsWith("selected-")}
         assertEquals(16,bands.size)
         assertTrue(bands.all{it.morphs.isEmpty()})
+    }
+    @Test fun exportStandaloneKarakouGlb() {
+        val garment=Karakou.parts()
+        val dressed=SceneModel.all().filter{it.name in setOf("body","wood","stand","bottom-cap","top-cap") || it.name.startsWith("garment-")}
+        for((name,parts) in listOf("karakou-jacket.glb" to garment,"karakou-on-mannequin.glb" to dressed)) {
+            val buffer=Glb.create(parts,includeComparison=false)
+            val bytes=ByteArray(buffer.remaining());buffer.get(bytes)
+            val header=java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            assertEquals(0x46546c67,header.int);assertEquals(2,header.int);assertEquals(bytes.size,header.int)
+            val length=header.int;assertEquals(0x4e4f534a,header.int)
+            val json=ByteArray(length);header.get(json)
+            val doc=JSONObject(String(json,Charsets.UTF_8))
+            assertEquals(1,doc.getJSONArray("scenes").getJSONObject(0).getJSONArray("nodes").length())
+            assertEquals(parts.size+1,doc.getJSONArray("nodes").length())
+            System.getenv("KARAKOU_EXPORT_DIR")?.let{dir->
+                java.io.File(dir).apply{mkdirs()}
+                java.io.File(dir,name).writeBytes(bytes)
+            }
+        }
     }
     @Test fun editOnlyAffectsSelectedBand() {
         val s=StudioState(selected=2).edit{it.copy(tilt=.5f)}

@@ -38,6 +38,21 @@ object WeaveTexture {
         chunk("IDAT",compressed.toByteArray());chunk("IEND",byteArrayOf())
         return out.toByteArray()
     }
+    // Low-amplitude, seamless pile variation; not a photographed textile.
+    private fun pile(x:Double,y:Double):Double {
+        val a=2*PI*x/SIZE;val b=2*PI*y/SIZE
+        return .50*sin(27*a+13*b)+.30*cos(19*a-31*b)+.20*sin(43*a+37*b)
+    }
+    fun velvetColor()=png{x,y->
+        val v=(229+17*pile(x+.5,y+.5)).roundToInt()
+        intArrayOf(v,v,v)
+    }
+    fun velvetNormal()=png{x,y->
+        val dx=pile(x+1.0,y+.5)-pile(x-1.0,y+.5)
+        val dy=pile(x+.5,y+1.0)-pile(x+.5,y-1.0)
+        val n=V(-.08*dx,-.08*dy,1.0).unit()
+        intArrayOf(((n.x*.5+.5)*255).roundToInt(),((n.y*.5+.5)*255).roundToInt(),((n.z*.5+.5)*255).roundToInt())
+    }
     fun color()=png{x,y->
         val v=(237+10*relief(x+.5,y+.5)).roundToInt()
         intArrayOf(v,(v*.985).roundToInt(),(v*.96).roundToInt())
