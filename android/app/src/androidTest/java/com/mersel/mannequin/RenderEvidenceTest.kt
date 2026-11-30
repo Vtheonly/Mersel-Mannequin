@@ -56,7 +56,9 @@ class RenderEvidenceTest {
     private fun toggle(scenario: ActivityScenario<MainActivity>, name: String, enabled: Boolean) {
         scenario.onActivity { activity ->
             val control=views(activity).filterIsInstance<Switch>().single { it.text.toString()==name }
-            if(control.isChecked!=enabled) check(control.performClick())
+            // CompoundButton can toggle even when performClick reports no click listener.
+            if(control.isChecked!=enabled) control.performClick()
+            check(control.isChecked==enabled)
         }
         settle()
     }
