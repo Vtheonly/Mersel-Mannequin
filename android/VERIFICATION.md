@@ -50,3 +50,16 @@ The device workflow produces evidence, not an automatic approval baseline. APK c
 ### Remaining acceptance gates
 
 The local execution environment has Java/Kotlin but no Android SDK, ADB, emulator or direct GitHub network access. GitHub connector writes are available; device workflows are the execution path. No actual new rendered screenshots or videos were visually inspected in this pass. The professional UI redesign, material approval, exact combined-state line geometry, moving pin attachment, direct picking regression across camera angles, mark correspondence, orientation/lifecycle testing, accessibility/localization, performance profiling and validated APK delivery all remain open. Do not declare the product complete or downgrade visual tests. First confirm startup and all 99 captures, inspect the real evidence, then iterate on rendering and workspace design.
+
+
+## 2026-11-30 — rendering recovery: actual device evidence and isolated probe
+
+**P0 remains open.** Device evidence was downloaded, extracted, and visually inspected for runs [46399488844](https://github.com/Vtheonly/Mersel-Mannequin/actions/runs/46399488844) (c38b363) and [46399992041](https://github.com/Vtheonly/Mersel-Mannequin/actions/runs/46399992041) (99d1029). Their viewport PNGs contain exactly one RGB value, (254, 248, 239), across 664×734 and 664×697 pixels respectively. Both full-screen images show normal surrounding UI with a blank viewport. Latest logcat reports 398 scene nodes, 396 renderables, a submitted first frame at 664×697, and front camera [0.0, 0.035, 1.0, 0.0, -0.12, 0.0]. The runner also logs invalid emulator color buffer errors; this is a lead, not a confirmed root cause. Both runs fail the existing blank-viewport assertion.
+
+| ID | Status | Evidence / next action |
+|---|---|---|
+| RENDER-001 | Reproduced in CI evidence; not fixed | Above runs. Do not accept an APK solely because it builds. |
+| RENDER-002 | Diagnostic implemented, CI pending | e83c8d0, 616aac0, de0184a. Independent texture-free, unlit, five-color glTF triangles; same SurfaceView, Filament engine, camera, asset loader and swapchain as normal rendering. Enabled only by explicit instrumentation intent in debuggable builds. Separate test requires actual nonblank PixelCopy and substantial RGB-dominant regions. |
+| RENDER-003 | Open | Inspect probe and product captures independently. If probe fails, isolate renderer lifecycle, swapchain and GPU backend with a physical device or alternate emulator graphics implementation. If probe succeeds, introduce production torso unlit, lit without textures, textured, then add construction geometry and morphs incrementally. |
+
+The existing 99 product-state captures and their assertions are unchanged. No rendering recovery, visual approval, geometry correctness, performance, UI redesign, or installable final APK is claimed in this pass. Local environment has Java/Kotlin but no Android SDK, ADB, emulator, or GitHub DNS access; connector writes and GitHub device workflows are the available execution path. The probe is valid only after build and device evidence confirm that it actually renders. Once root cause is identified and corrected, retain the regression and remove any temporary production diagnostic path not needed for testing.
