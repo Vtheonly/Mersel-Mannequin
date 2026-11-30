@@ -29,6 +29,8 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private val weightCache=mutableMapOf<String,FloatArray>()
     private val bandBuffers=mutableMapOf<String,DynamicBand>()
     private val pinStates=mutableMapOf<Int,BandState>()
+    private var highlightedMark:String?=null
+    private var originalMarkMaterial:MaterialInstance?=null
     private val panelEntityIndices=mutableMapOf<String,Int>()
     private val lights=mutableListOf<Int>()
     private val ambient=IndirectLight.Builder().irradiance(1,floatArrayOf(1f,1f,1f)).intensity(26000f).build(engine)
@@ -151,7 +153,25 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
                 weights(name,w)
             }
         }
+        updateMarkHighlight(s)
         updateCamera()
+    }
+    private fun updateMarkHighlight(s:StudioState) {
+        val id=s.selectedMark
+        val next=if(s.lesson==Lesson.PATTERN&&id!=null)
+            "a-panel-"+panels[s.panel].id+"-"+(if(id.startsWith("edge-"))"selection-" else "")+id
+            else null
+        if(next==highlightedMark)return
+        val old=highlightedMark?.let{entities[it]}
+        val original=originalMarkMaterial
+        if(old!=null&&original!=null)rm.setMaterialInstanceAt(rm.getInstance(old),0,original)
+        highlightedMark=null;originalMarkMaterial=null
+        val entity=next?.let{entities[it]}?:return
+        val amber=entities["a-selected-0-0"]?:return
+        val instance=rm.getInstance(entity)
+        originalMarkMaterial=rm.getMaterialInstanceAt(instance,0)
+        rm.setMaterialInstanceAt(instance,0,rm.getMaterialInstanceAt(rm.getInstance(amber),0))
+        highlightedMark=next
     }
     private fun updateBand(name:String,level:Int,half:Int,highlighted:Boolean,state:BandState) {
         val previous=bandBuffers[name]

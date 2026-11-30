@@ -41,7 +41,8 @@ class MainActivity:Activity() {
     private var toolsExpanded=false
     private var landscape=false
     private var inspector:Dialog?=null
-    private lateinit var pieceTitle:TextView
+    private lateinit var presentationButton:Button
+    private var presentation=false
     private val ink=Color.rgb(28,43,40)
     private val accent=Color.rgb(22,102,88)
     private val muted=Color.rgb(92,109,105)
@@ -80,8 +81,9 @@ class MainActivity:Activity() {
             insets
         }
         val header=row().apply{gravity=Gravity.CENTER_VERTICAL}
-        header.addView(text("Mersel Studio",22,true),LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(text("STUDIO",10,true).apply{setTextColor(accent);letterSpacing=.16f})
+        header.addView(text("Mersel Studio",20,true),LinearLayout.LayoutParams(0,-2,1f))
+        presentationButton=button(header,"Present"){presentation=!presentation;syncPresentation()}
+        presentationButton.layoutParams=LinearLayout.LayoutParams(dp(96),dp(48))
         root.addView(header)
         status=text("Preparing 3D workspace…",11,false).apply{setTextColor(muted)}
         root.addView(status)
@@ -129,7 +131,6 @@ class MainActivity:Activity() {
         gap=slider(advancedLines,"Center separation",100){p->edit{it.copy(gap=p/100f)}}
         raise=slider(advancedLines,"Height / displacement",200){p->edit{it.copy(raise=(p-100)/100f)}}
         paperGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(paperGroup)
-        pieceTitle=text("Pattern piece",16,true)
         // One picker is the title; no duplicate heading.
         panelPicker=spinner(panels.map{it.title});panelPicker.contentDescription="Choose pattern piece";paperGroup.addView(panelPicker)
         val paperButtons=row()
@@ -179,6 +180,7 @@ class MainActivity:Activity() {
         visible.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.edit{it.copy(visible=v)})}
         installGestures()
         sync()
+        syncPresentation()
         workspace.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->syncDock()}
         Filament.init();Gltfio.init()
         thread(name="geometry-builder") {
@@ -240,6 +242,12 @@ class MainActivity:Activity() {
         }
         minimumHeight=dp(44);backgroundTintList=ColorStateList.valueOf(accent)
     }
+    private fun syncPresentation(){
+        dock.visibility=if(presentation)View.GONE else View.VISIBLE
+        lessonPicker.visibility=if(presentation)View.GONE else View.VISIBLE
+        status.visibility=if(presentation)View.GONE else View.VISIBLE
+        presentationButton.text=if(presentation)"Exit" else "Present"
+    }
     private fun syncDock(){
         advancedLines.visibility=if(toolsExpanded)View.VISIBLE else View.GONE
         advancedPaper.visibility=if(toolsExpanded)View.VISIBLE else View.GONE
@@ -275,11 +283,21 @@ class MainActivity:Activity() {
         val drawing=PatternPreview(this,true).apply{
             showPanel(panel)
             contentDescription="Interactive flat drafting pattern"
-            onMarkSelected={name,length->
+            onMarkSelected={id,name,length->
+                apply(state.withMark(id))
                 detail.text=if(name==null)"Select a construction line, dart, notch or grainline to inspect it."
                 else String.format(java.util.Locale.ROOT,"%s  ·  %.3f model units",name,length)
             }
         }
+        val draftTools=row()
+        button(draftTools,"Fit"){drawing.fit()}
+        button(draftTools,"Layers"){
+            android.app.AlertDialog.Builder(this).setTitle("Pattern annotations")
+                .setMultiChoiceItems(arrayOf("Grainline","Darts","Notches","Balance lines"),drawing.layerVisibility()){_,i,checked->drawing.setLayer(i,checked)}
+                .setPositiveButton("Done",null).show()
+        }
+        content.addView(draftTools)
+        drawing.selectById(state.selectedMark)
         content.addView(drawing,LinearLayout.LayoutParams(-1,0,1f).apply{topMargin=dp(10);bottomMargin=dp(10)})
         content.addView(detail)
         content.addView(text("Educational pattern · dimensions in model units, not a cutting template.",11,false).apply{setTextColor(muted)})
@@ -331,8 +349,8 @@ class MainActivity:Activity() {
         showSet.isChecked=state.showSet
         if(state.lesson==Lesson.PATTERN && renderer!=null) {
             val p=panels[state.panel];val l=p.layout
-            pieceTitle.text=p.title
             preview.showPanel(p)
+            preview.selectById(state.selectedMark,notify=false)
             patternMetrics.text=String.format(java.util.Locale.ROOT,"%s • %d pieces\nEdge distortion: RMS %.1f%% · max %.1f%%\nArea change: %+.1f%% · worst seam: %.1f%%\nFlat bounds: %.3f × %.3f model units",p.set,state.visiblePieces().size,100*l.rms,100*l.maximum,100*(l.flatArea/l.wrappedArea-1),100*l.seamErrors.maxOf{kotlin.math.abs(it)},l.width,l.height)
         }
         val p=state.lesson==Lesson.PATTERN
@@ -388,9 +406,15 @@ class MainActivity:Activity() {
                 return true
             }
         })
-        var fx=0f;var fy=0f;var two=false
+        var fx=0f;var fy=0f;var two=false;var multiTouch=false
         surface.setOnTouchListener{_,e->
-            scale.onTouchEvent(e);gesture.onTouchEvent(e)
+            scale.onTouchEvent(e)
+            if(e.actionMasked==MotionEvent.ACTION_DOWN)multiTouch=false
+            if(e.actionMasked==MotionEvent.ACTION_POINTER_DOWN){
+                val cancel=MotionEvent.obtain(e);cancel.action=MotionEvent.ACTION_CANCEL
+                gesture.onTouchEvent(cancel);cancel.recycle();multiTouch=true
+            }
+            if(!multiTouch)gesture.onTouchEvent(e)
             if(e.pointerCount==2&&e.actionMasked==MotionEvent.ACTION_MOVE){
                 val x=(e.getX(0)+e.getX(1))/2;val y=(e.getY(0)+e.getY(1))/2
                 if(two)renderer?.pan((fx-x)*.002,(y-fy)*.002)

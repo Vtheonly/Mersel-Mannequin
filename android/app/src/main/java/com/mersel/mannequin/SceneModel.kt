@@ -29,9 +29,12 @@ data class StudioState(
     val panel:Int=0,
     val pieceProgress:Map<Int,Float> = emptyMap(),
     val showSet:Boolean=true,
-    val boardOnly:Boolean=false
+    val boardOnly:Boolean=false,
+    val selectedMarks:Map<Int,String> = emptyMap()
 ) {
     val unfold get()=pieceProgress[panel]?:0f
+    val selectedMark get()=selectedMarks[panel]
+    fun withMark(id:String?)=copy(selectedMarks=if(id==null)selectedMarks-panel else selectedMarks+(panel to id))
     init { require(bands.size==4 && selected in 0..3 && panel in panels.indices && pieceProgress.all{it.key in panels.indices && it.value in 0f..1f}) }
     fun withUnfold(value:Float)=copy(pieceProgress=pieceProgress+(panel to value),boardOnly=boardOnly&&value==1f)
     fun visiblePieces()=panels.indices.filter{it==panel || (showSet && panels[it].set==panels[panel].set)}
