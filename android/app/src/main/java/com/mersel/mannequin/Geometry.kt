@@ -106,13 +106,38 @@ fun grid(nx: Int, ny: Int, sample:(Double,Double)->V, normals:((Double,Double)->
 fun torso()=grid(96,104,{u,v->Form.point(Form.low+(Form.high-Form.low)*v,u*2*PI)},{u,v->Form.normal(Form.low+(Form.high-Form.low)*v,u*2*PI)})
 /** A narrow round ribbon (closed cross section) gives a pickable 3D line. */
 fun tube(samples: Int, radius: Double, path:(Double)->V): Mesh {
-    return grid(6,samples,{u,v->
-        val center=path(v)
-        val t=(path((v+.0005).coerceAtMost(1.0))-path((v-.0005).coerceAtLeast(0.0))).unit()
-        val ref=if(abs(t.y)>.92) V(1.0,0.0,0.0) else V(0.0,1.0,0.0)
-        val a=t.cross(ref).unit(); val b=t.cross(a).unit()
-        center+(a*cos(u*2*PI)+b*sin(u*2*PI))*radius
-    })
+    require(samples>=2 && radius.isFinite() && radius>0.0)
+    val centers=List(samples+1){path(it.toDouble()/samples)}
+    val closed=(centers.first()-centers.last()).norm()<1e-9
+    val tangents=List(samples+1){i->
+        val delta=when {
+            closed && (i==0 || i==samples)->centers[1]-centers[samples-1]
+            else->centers[min(samples,i+1)]-centers[max(0,i-1)]
+        }
+        require(delta.norm()>1e-12){"Degenerate tube tangent at sample $i"}
+        delta.unit()
+    }
+    val first=tangents.first()
+    val ref=if(abs(first.y)>.92) V(1.0,0.0,0.0) else V(0.0,1.0,0.0)
+    var a=first.cross(ref).unit()
+    val axes=mutableListOf(a)
+    for(i in 1..samples) {
+        val prev=tangents[i-1]; val next=tangents[i]
+        val v=prev.cross(next); val d=prev.dot(next).coerceIn(-1.0,1.0)
+        // Minimal rotation between successive tangents (parallel transport).
+        if(1+d>1e-8) a=a+v.cross(a)+v.cross(v.cross(a))*(1.0/(1+d))
+        a=(a-next*a.dot(next)).unit()
+        axes+=a
+    }
+    // Close a loop without a twist discontinuity at its duplicated seam.
+    val twist=if(closed) atan2(first.dot(axes.last().cross(axes.first())),axes.last().dot(axes.first())) else 0.0
+    fun radial(u:Double,v:Double):V {
+        val i=(v*samples).roundToInt().coerceIn(0,samples)
+        val angle=u*2*PI+twist*v
+        val x=axes[i]; val y=tangents[i].cross(x)
+        return x*cos(angle)+y*sin(angle)
+    }
+    return grid(6,samples,{u,v->centers[(v*samples).roundToInt()]+radial(u,v)*radius},{u,v->radial(u,v)})
 }
 fun lathe(profile: List<Pair<Double,Double>>, centerZ: Double=0.0): Mesh {
     return grid(64,profile.lastIndex,{u,v->

@@ -61,6 +61,32 @@ class GeometryTest {
             } }
         }
     }
+    @Test fun tubeFramesStaySmoothAndClosedSeamsMeet() {
+        val paths=listOf<Pair<Boolean,(Double)->V>>(
+            true to {u->V(cos(u*2*PI),sin(u*2*PI),0.0)},
+            false to {u->V(.3*cos(u*PI),u,.3*sin(u*PI))},
+            true to {u->V(.4*cos(u*2*PI),.05*sin(u*4*PI),.3*sin(u*2*PI))},
+            false to {u->V(.2*u,u,.04*u*u)}
+        )
+        val samples=160
+        for((closed,path) in paths) {
+            val m=tube(samples,.005,path)
+            for(i in 0..samples) for(j in 0..6) {
+                val idx=i*7+j
+                assertEquals(.005,(m.p[idx]-path(i.toDouble()/samples)).norm(),1e-10)
+                assertEquals(1.0,m.n[idx].norm(),1e-10)
+                if(i>0) assertTrue(m.n[idx].dot(m.n[idx-7])>cos(.25))
+            }
+            for(k in m.indices.indices step 3) {
+                val a=m.indices[k];val b=m.indices[k+1];val c=m.indices[k+2]
+                assertTrue((m.p[b]-m.p[a]).cross(m.p[c]-m.p[a]).dot(m.n[a])>0)
+            }
+            if(closed) for(j in 0..6) {
+                assertTrue((m.p[j]-m.p[samples*7+j]).norm()<1e-9)
+                assertTrue((m.n[j]-m.n[samples*7+j]).norm()<1e-9)
+            }
+        }
+    }
     @Test fun triangleWindingOutward() {
         val m=torso()
         for(i in m.indices.indices step 3) {
