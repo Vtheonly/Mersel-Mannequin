@@ -104,7 +104,7 @@ class MainActivity:Activity() {
         status.setOnClickListener {
             val active=renderer
             if(viewportUnavailable && active!=null && running) {
-                active.recoverSurface()
+                active.recoverSurface(compatibility=false)
                 startViewportCheck()
             }
         }
@@ -240,17 +240,18 @@ class MainActivity:Activity() {
         val active=renderer?:return
         val epoch=++viewportCheckEpoch
         fun valid()= !closed && running && renderer===active && epoch==viewportCheckEpoch
-        fun check(attempt:Int,recovered:Boolean) {
+        fun check(attempt:Int,recoveryStage:Int) {
             if(!valid())return
             fun retry() {
                 if(!valid())return
                 if(attempt<15) {
                     active.requestFrame(4)
-                    surface.postDelayed({check(attempt+1,recovered)},800L)
-                } else if(!recovered) {
-                    status.text="Recovering 3D viewport…"
-                    active.recoverSurface()
-                    surface.postDelayed({check(0,true)},1200L)
+                    surface.postDelayed({check(attempt+1,recoveryStage)},800L)
+                } else if(recoveryStage<2) {
+                    val compatibility=recoveryStage==1
+                    status.text=if(compatibility)"Checking GPU compatibility mode…" else "Recovering 3D viewport…"
+                    active.recoverSurface(compatibility)
+                    surface.postDelayed({check(0,recoveryStage+1)},1200L)
                 } else {
                     viewportUnavailable=true
                     status.text="3D viewport unavailable · tap here to retry"
@@ -276,7 +277,7 @@ class MainActivity:Activity() {
                             }
                             if(result==PixelCopy.SUCCESS && high-low>=15 && colors.size>=4) {
                                 viewportVerified=true;viewportUnavailable=false
-                                status.text="Interactive 3D · drag, pinch or tap a piece"
+                                status.text=if(active.compatibilityMode)"Interactive 3D · compatibility mode" else "Interactive 3D · drag, pinch or tap a piece"
                             } else retry()
                         }
                     } finally { bitmap.recycle() }
@@ -285,7 +286,7 @@ class MainActivity:Activity() {
                 bitmap.recycle();retry()
             }
         }
-        if(running)surface.postDelayed({check(0,false)},1200L)
+        if(running)surface.postDelayed({check(0,if(active.compatibilityMode)2 else 0)},1200L)
     }
 
     private fun dp(n:Int)=(n*resources.displayMetrics.density).roundToInt()
