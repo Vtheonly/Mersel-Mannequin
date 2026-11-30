@@ -22,6 +22,9 @@ class MainActivity:Activity() {
     private var renderer:StudioRenderer?=null
     private var state=StudioState()
     private var running=false
+    private var viewportCheckEpoch=0
+    private var viewportVerified=false
+    private var viewportUnavailable=false
     private var closed=false
     private var syncing=false
     private var animator:ValueAnimator?=null
@@ -98,6 +101,13 @@ class MainActivity:Activity() {
         root.addView(header)
         status=text("Preparing 3D workspace…",11,false).apply{setTextColor(muted)}
         root.addView(status)
+        status.setOnClickListener {
+            val active=renderer
+            if(viewportUnavailable && active!=null && running) {
+                active.recoverSurface()
+                startViewportCheck()
+            }
+        }
         lessonPicker=spinner(Lesson.entries.map{it.label})
         lessonPicker.contentDescription="Choose lesson"
         root.addView(lessonPicker,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
@@ -216,12 +226,68 @@ class MainActivity:Activity() {
                         if(savedCamera!=null)renderer?.restoreCamera(savedCamera)
                         else renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)
                         restoredCamera=null
-                        status.text="Interactive 3D · drag, pinch or tap a piece"
+                        startViewportCheck()
                     }catch(e:Exception){status.text="3D initialization failed: "+(e.message?:e.javaClass.simpleName)}
                 }
             }catch(e:Exception){runOnUiThread{if(!closed)status.text="Geometry failed: "+e.message}}
         }
     }
+    // A successful engine constructor or frame submission does not guarantee visible pixels.
+    // Verify real surface content; retry a stale swap chain once without losing the user's work.
+    private fun startViewportCheck() {
+        viewportVerified=false;viewportUnavailable=false
+        status.text="Checking 3D viewport…"
+        val active=renderer?:return
+        val epoch=++viewportCheckEpoch
+        fun valid()= !closed && running && renderer===active && epoch==viewportCheckEpoch
+        fun check(attempt:Int,recovered:Boolean) {
+            if(!valid())return
+            fun retry() {
+                if(!valid())return
+                if(attempt<15) {
+                    active.requestFrame(4)
+                    surface.postDelayed({check(attempt+1,recovered)},800L)
+                } else if(!recovered) {
+                    status.text="Recovering 3D viewport…"
+                    active.recoverSurface()
+                    surface.postDelayed({check(0,true)},1200L)
+                } else {
+                    viewportUnavailable=true
+                    status.text="3D viewport unavailable · tap here to retry"
+                    android.util.Log.e("MerselStudio","Surface content remained blank after recovery")
+                }
+            }
+            if(!active.hasSubmittedReadyFrame() || !surface.holder.surface.isValid || surface.width<=0 || surface.height<=0) {
+                retry();return
+            }
+            val bitmap=android.graphics.Bitmap.createBitmap(64,64,android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                PixelCopy.request(surface,bitmap,{result->
+                    try {
+                        if(valid()) {
+                            val colors=mutableSetOf<Int>()
+                            var low=255;var high=0
+                            if(result==PixelCopy.SUCCESS)for(y in 0 until 64)for(x in 0 until 64) {
+                                val pixel=bitmap.getPixel(x,y)
+                                val r=Color.red(pixel);val g=Color.green(pixel);val b=Color.blue(pixel)
+                                val l=(r+g+b)/3
+                                low=min(low,l);high=max(high,l)
+                                colors+=((r/16)*256+(g/16)*16+b/16)
+                            }
+                            if(result==PixelCopy.SUCCESS && high-low>=15 && colors.size>=4) {
+                                viewportVerified=true;viewportUnavailable=false
+                                status.text="Interactive 3D · drag, pinch or tap a piece"
+                            } else retry()
+                        }
+                    } finally { bitmap.recycle() }
+                },android.os.Handler(android.os.Looper.getMainLooper()))
+            } catch(e:IllegalArgumentException) {
+                bitmap.recycle();retry()
+            }
+        }
+        if(running)surface.postDelayed({check(0,false)},1200L)
+    }
+
     private fun dp(n:Int)=(n*resources.displayMetrics.density).roundToInt()
     private fun rounded(fill:Int,radius:Int,stroke:Int=Color.TRANSPARENT)=GradientDrawable().apply{
         setColor(fill);cornerRadius=dp(radius).toFloat()
@@ -477,10 +543,11 @@ class MainActivity:Activity() {
         val resume=lifecyclePaused;lifecyclePaused=null
         if(resume===animator&&resume?.isPaused==true&&inspector?.isShowing!=true)resume.resume()
         renderer?.requestFrame(12)
+        if(renderer!=null && !viewportVerified)startViewportCheck()
         Choreographer.getInstance().postFrameCallback(callback)
     }
     override fun onPause(){
-        running=false;Choreographer.getInstance().removeFrameCallback(callback)
+        running=false;viewportCheckEpoch++;Choreographer.getInstance().removeFrameCallback(callback)
         lifecyclePaused=animator?.takeIf{it.isRunning&&!it.isPaused}
         lifecyclePaused?.pause();super.onPause()
     }
