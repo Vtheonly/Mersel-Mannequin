@@ -40,6 +40,7 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private var height=1
     private var closed=false
     private var dirtyFrames=12
+    private var firstFrame=true
     fun requestFrame(count:Int=4){dirtyFrames=max(dirtyFrames,count)}
     private var current=StudioState()
     var az=0.0;private set
@@ -50,14 +51,23 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
     private var aimZ=0.0
     init {
         resources.loadResources(asset)
-        asset.releaseSourceData()
-        scene.addEntities(asset.entities)
+        val renderables=asset.renderableEntities
         asset.entities.forEach { e -> asset.getName(e)?.let{entities[it]=e} }
+        require(renderables.isNotEmpty() && entities.containsKey("a-body")){"Generated scene has no named mannequin renderable"}
+        scene.addEntities(renderables)
+        require(scene.renderableCount==renderables.size){"Scene renderable count does not match generated asset"}
+        val body=rm.getInstance(entities.getValue("a-body"))
+        require(body!=0){"Mannequin body has no renderable component"}
+        val bounds=asset.boundingBox
+        android.util.Log.i("MerselStudio","Scene nodes="+asset.entities.size+" renderables="+scene.renderableCount+
+            " center="+bounds.center.contentToString()+" halfExtent="+bounds.halfExtent.contentToString())
+        asset.releaseSourceData()
         entities.keys.filter{it.startsWith("a-panel-")}.forEach{name->
             panelEntityIndices[name]=panels.indexOfFirst{name=="a-panel-"+it.id || name.startsWith("a-panel-"+it.id+"-")}
         }
         view.scene=scene
         view.camera=camera
+        view.setVisibleLayers(255,1)
         camera.setExposure(16f,1f/125f,100f)
         scene.indirectLight=ambient
         view.antiAliasing=View.AntiAliasing.FXAA
@@ -79,8 +89,11 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
                 updateCamera()
             }
         }
+        width=surface.width.coerceAtLeast(1);height=surface.height.coerceAtLeast(1)
+        view.viewport=Viewport(0,0,width,height)
         ui.attachTo(surface)
         apply(current)
+        updateCamera()
     }
     private fun light(x:Float,y:Float,z:Float,intensity:Float) {
         val e=em.create()
@@ -273,13 +286,17 @@ class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private
         val s=swap?:return
         if(renderer.beginFrame(s,time)){
             renderer.render(view);renderer.endFrame();dirtyFrames--
+            if(firstFrame){
+                firstFrame=false
+                android.util.Log.i("MerselStudio","First frame viewport="+width+"x"+height+" visible="+visibilityCache.count{it.value}+" camera="+cameraSnapshot().contentToString())
+            }
         }
     }
     fun close() {
         if(closed)return
         closed=true
         ui.detach()
-        scene.removeEntities(asset.entities)
+        scene.removeEntities(asset.renderableEntities)
         loader.destroyAsset(asset)
         bandBuffers.values.forEach{it.close()};bandBuffers.clear()
         scene.indirectLight=null
