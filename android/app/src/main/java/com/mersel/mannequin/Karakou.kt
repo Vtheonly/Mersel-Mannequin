@@ -94,7 +94,10 @@ object Karakou {
                 val cz=center.z+.012*sin(PI*t)
                 val axis=V(h.side*(.30+.035*PI*cos(PI*t)),-.91+.105*PI*cos(PI*t),.012*PI*cos(PI*t)).unit()
                 val up=V(-h.side*axis.y,h.side*axis.x,0.0).unit()
-                val across=axis.cross(up).unit()
+                // Increasing body u runs toward the back on the right armhole
+                // and toward the front on the left. Preserve that orientation
+                // when rotating the ring into the sleeve's local frame.
+                val across=up.cross(axis).unit()
                 val rr=.139-.053*t+.013*exp(-((t-.40)/.16).pow(2))
                 val ring=border.mapIndexed{k,(i,j)->
                     val du=(i-mx)/halfX;val dv=(j-my)/halfY
