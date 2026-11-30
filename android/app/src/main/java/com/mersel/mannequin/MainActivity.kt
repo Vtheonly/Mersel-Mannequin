@@ -198,9 +198,12 @@ class MainActivity:Activity() {
         syncPresentation()
         workspace.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->syncDock()}
         Filament.init();Gltfio.init()
+        // Instrumentation-only probe, never available in a non-debuggable APK.
+        val probe=(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0 &&
+            intent.getBooleanExtra("com.mersel.mannequin.RENDER_PROBE",false)
         thread(name="geometry-builder") {
             try {
-                val buffer=StudioAsset.buffer()
+                val buffer=if(probe) Glb.diagnosticProbe() else StudioAsset.buffer()
                 runOnUiThread {
                     if(!closed)try{
                         renderer=StudioRenderer(surface,buffer,{i->apply(state.copy(selected=i))},{i->
