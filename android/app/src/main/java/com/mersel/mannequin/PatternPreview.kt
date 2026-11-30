@@ -14,6 +14,8 @@ import kotlin.math.min
 /** Drafting view uses exactly the same flattened mesh and mark coordinates as the 3D scene. */
 class PatternPreview(context:Context, private val interactive:Boolean=false):View(context) {
     private var panel:Panel?=null
+    var onMarkSelected:((String?,Double)->Unit)?=null
+    private var selectedMark:String?=null
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private var zoom=1f
     private var dx=0f
@@ -32,18 +34,61 @@ class PatternPreview(context:Context, private val interactive:Boolean=false):Vie
         override fun onScroll(e1:MotionEvent?,e2:MotionEvent,x:Float,y:Float):Boolean{
             if(!scale.isInProgress){dx-=x;dy-=y;invalidate()};return true
         }
+        override fun onSingleTapConfirmed(e:MotionEvent):Boolean{selectMark(e.x,e.y);performClick();return true}
         override fun onDoubleTap(e:MotionEvent):Boolean{zoom=1f;dx=0f;dy=0f;invalidate();return true}
     })
     fun showPanel(value:Panel){
         if(panel===value)return
-        panel=value;zoom=1f;dx=0f;dy=0f
+        panel=value;zoom=1f;dx=0f;dy=0f;selectedMark=null
         invalidate()
     }
+    override fun performClick():Boolean{super.performClick();return true}
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(!interactive)return super.onTouchEvent(e)
-        parent?.requestDisallowInterceptTouchEvent(true)
+        parent?.requestDisallowInterceptTouchEvent(e.actionMasked!=MotionEvent.ACTION_UP && e.actionMasked!=MotionEvent.ACTION_CANCEL)
         scale.onTouchEvent(e);gestures.onTouchEvent(e)
         return true
+    }
+    private fun factor(p:Panel):Double {
+        val margin=16*resources.displayMetrics.density
+        return min((width-2*margin)/p.layout.width,(height-2*margin)/p.layout.height).coerceAtLeast(.01)*zoom
+    }
+    private fun selectMark(x:Float,y:Float){
+        val p=panel?:return
+        val k=factor(p)
+        val center=(p.bottom+p.top)/2
+        var best=18.0*resources.displayMetrics.density
+        var chosen:String?=null
+        var length=0.0
+        for((id,path) in p.marks()){
+            var total=0.0;var distance=Double.POSITIVE_INFINITY
+            var previous:V?=null
+            for(i in 0..64){
+                val(u,v)=path(i/64.0);val q=p.layout.sample(u,v)
+                val a=previous
+                if(a!=null){
+                    total+=(q-a).norm()
+                    val ax=width/2.0+dx+a.x*k;val ay=height/2.0+dy-(a.y-center)*k
+                    val bx=width/2.0+dx+q.x*k;val by=height/2.0+dy-(q.y-center)*k
+                    val vx=bx-ax;val vy=by-ay
+                    val t=(((x-ax)*vx+(y-ay)*vy)/(vx*vx+vy*vy).coerceAtLeast(1e-10)).coerceIn(0.0,1.0)
+                    distance=min(distance,kotlin.math.hypot(x-ax-t*vx,y-ay-t*vy))
+                }
+                previous=q
+            }
+            if(distance<best){best=distance;chosen=id;length=total}
+        }
+        selectedMark=chosen
+        val name=chosen?.let{
+            when {
+                it.startsWith("level-")->Form.names[it.substringAfter("level-").toInt()]+" line"
+                it.startsWith("grain")->"Grainline"
+                it.startsWith("dart")->"Dart leg"
+                it.startsWith("notch")->"Matching notch"
+                else->it.replace("edge-","").replaceFirstChar{c->c.uppercase()}+" edge"
+            }
+        }
+        onMarkSelected?.invoke(name,length);invalidate()
     }
     override fun onDraw(c:Canvas){
         super.onDraw(c)
@@ -53,7 +98,7 @@ class PatternPreview(context:Context, private val interactive:Boolean=false):Vie
         val p=panel?:return
         val l=p.layout
         val margin=16*density
-        val k=(min((width-2*margin)/l.width,(height-2*margin)/l.height)).coerceAtLeast(.01)*zoom
+        val k=factor(p)
         val centerY=(p.bottom+p.top)/2
         fun x(v:V)=width/2f+dx+(v.x*k).toFloat()
         fun y(v:V)=height/2f+dy-((v.y-centerY)*k).toFloat()
@@ -73,9 +118,10 @@ class PatternPreview(context:Context, private val interactive:Boolean=false):Vie
         paint.color=Color.rgb(255,252,241);paint.style=Paint.Style.FILL;c.drawPath(outline,paint)
         paint.style=Paint.Style.STROKE;paint.strokeWidth=2*density;paint.color=Color.rgb(22,102,88);c.drawPath(outline,paint)
         for((id,path) in p.marks()){
-            if(id.startsWith("edge"))continue
+            if(id.startsWith("edge") && id!=selectedMark)continue
             paint.color=when{ id.startsWith("grain")->Color.rgb(104,66,155);id.startsWith("notch")->Color.rgb(22,102,88);else->Color.rgb(165,50,55)}
-            paint.strokeWidth=1.35f*density
+            if(id==selectedMark)paint.color=Color.rgb(210,122,25)
+            paint.strokeWidth=(if(id==selectedMark)3f else 1.35f)*density
             val mark=Path()
             for(i in 0..48){val(u,v)=path(i/48.0);val q=l.sample(u,v);if(i==0)mark.moveTo(x(q),y(q))else mark.lineTo(x(q),y(q))}
             c.drawPath(mark,paint)
