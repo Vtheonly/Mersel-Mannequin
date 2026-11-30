@@ -38,3 +38,15 @@ No reference images were present in the inspected repository tree. No HTML demon
 6. Profile actual Android hardware; test lifecycle, repeated lesson switching, animation and gestures; document all remaining limitations.
 
 The device workflow produces evidence, not an automatic approval baseline. APK compilation and screenshot capture alone do not satisfy the full definition of done.
+
+
+## 2026-11-30 — startup and inspector correction pass
+
+- **APP-001 (source corrected; device confirmation pending):** runs [46395457874](https://github.com/Vtheonly/Mersel-Mannequin/actions/runs/46395457874) and [46395688486](https://github.com/Vtheonly/Mersel-Mannequin/actions/runs/46395688486) crashed with `UninitializedPropertyAccessException: lateinit property showSet has not been initialized`. Commit a5a785b creates the matching-piece switch before adding it to the view hierarchy or syncing state. This is an application startup failure, not proof of an emulator graphics defect.
+- **APP-002 (source corrected; device confirmation pending):** direct paper selection no longer cancels playback or creates a history entry. The inspector resumes only an animation it actually paused; deliberately paused playback stays paused. Commit eea0791 binds individual animation updates to their original panel even when another matching piece is selected.
+- **QA-003 (regression added, not yet executed successfully):** 14090bb checks contextual tools are shown before activating switches and tests the matching-piece switch; f407874 captures the real inspector and asserts that opening and closing it preserves timeline progress. Current evidence matrix is 18 panels × 5 progress samples plus 9 lesson states = 99 viewport captures, with an additional inspector screenshot.
+- Build and device workflows triggered on the feature branch; their conclusions must be checked against the exact final source SHA. Do not distribute an older successful APK as proof of these fixes.
+
+### Remaining acceptance gates
+
+The local execution environment has Java/Kotlin but no Android SDK, ADB, emulator or direct GitHub network access. GitHub connector writes are available; device workflows are the execution path. No actual new rendered screenshots or videos were visually inspected in this pass. The professional UI redesign, material approval, exact combined-state line geometry, moving pin attachment, direct picking regression across camera angles, mark correspondence, orientation/lifecycle testing, accessibility/localization, performance profiling and validated APK delivery all remain open. Do not declare the product complete or downgrade visual tests. First confirm startup and all 99 captures, inspect the real evidence, then iterate on rendering and workspace design.
