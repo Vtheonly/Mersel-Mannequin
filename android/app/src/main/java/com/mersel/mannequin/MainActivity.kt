@@ -1,0 +1,207 @@
+package com.mersel.mannequin
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.os.Bundle
+import android.graphics.Color
+import android.view.*
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.*
+import com.google.android.filament.Filament
+import com.google.android.filament.gltfio.Gltfio
+import kotlin.concurrent.thread
+import kotlin.math.*
+
+class MainActivity:Activity() {
+    private var renderer:StudioRenderer?=null
+    private var state=StudioState()
+    private var running=false
+    private var closed=false
+    private var syncing=false
+    private var animator:ValueAnimator?=null
+    private lateinit var surface:SurfaceView
+    private lateinit var status:TextView
+    private lateinit var lessonPicker:Spinner
+    private lateinit var bandPicker:Spinner
+    private lateinit var panelPicker:Spinner
+    private lateinit var reference:Switch
+    private lateinit var compare:Switch
+    private lateinit var visible:Switch
+    private lateinit var tilt:SeekBar
+    private lateinit var gap:SeekBar
+    private lateinit var raise:SeekBar
+    private lateinit var unfold:SeekBar
+    private lateinit var info:TextView
+    private lateinit var editGroup:LinearLayout
+    private lateinit var paperGroup:LinearLayout
+    private val undo=ArrayDeque<StudioState>()
+    private val redo=ArrayDeque<StudioState>()
+    private val callback=object:Choreographer.FrameCallback {
+        override fun doFrame(t:Long) {
+            if(!running)return
+            renderer?.frame(t)
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor=Color.rgb(24,35,31)
+        window.navigationBarColor=Color.rgb(24,35,31)
+        window.decorView.systemUiVisibility=0
+        val root=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(249,247,242));setPadding(dp(14),dp(10),dp(14),dp(8))}
+        setContentView(root)
+        // Respect status/navigation bar insets on Android 15's edge-to-edge layout.
+        root.setOnApplyWindowInsetsListener { v,insets->
+            @Suppress("DEPRECATION")
+            v.setPadding(dp(14),dp(10)+insets.systemWindowInsetTop,dp(14),dp(8)+insets.systemWindowInsetBottom)
+            insets
+        }
+        root.addView(text("MERSEL  /  STUDIO",24,true))
+        status=text("Preparing 3D workspace…",13,false)
+        root.addView(status)
+        lessonPicker=spinner(Lesson.entries.map{it.label})
+        root.addView(lessonPicker)
+        surface=SurfaceView(this)
+        root.addView(surface,LinearLayout.LayoutParams(-1,0,1f))
+        val cameraBar=row()
+        listOf("Front" to 0.0,"Side" to -PI/2,"Back" to PI).forEach{(s,a)->button(cameraBar,s){renderer?.reset(a)}}
+        button(cameraBar,"Reset"){renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)}
+        root.addView(cameraBar)
+        val scroll=ScrollView(this).apply{isFillViewport=false}
+        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        scroll.addView(controls)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,dp(275)))
+        info=text("",14,false);controls.addView(info)
+        editGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(editGroup)
+        val switches=row()
+        reference=Switch(this).apply{text="Reference"}
+        compare=Switch(this).apply{text="Compare"}
+        switches.addView(reference,LinearLayout.LayoutParams(0,-2,1f))
+        switches.addView(compare,LinearLayout.LayoutParams(0,-2,1f))
+        editGroup.addView(switches)
+        bandPicker=spinner(Form.names);editGroup.addView(bandPicker)
+        visible=Switch(this).apply{text="Show selected line"};editGroup.addView(visible)
+        tilt=slider(editGroup,"Tilt",200){p->edit{it.copy(tilt=(p-100)/100f)}}
+        gap=slider(editGroup,"Center separation",100){p->edit{it.copy(gap=p/100f)}}
+        raise=slider(editGroup,"Height / displacement",200){p->edit{it.copy(raise=(p-100)/100f)}}
+        val presets=row()
+        button(presets,"Correct"){commit(state.correct())}
+        button(presets,"Incorrect"){commit(state.incorrect())}
+        button(presets,"Focus line"){renderer?.focusBand(state.selected)}
+        editGroup.addView(presets)
+        paperGroup=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};controls.addView(paperGroup)
+        panelPicker=spinner(panels.map{it.title});paperGroup.addView(panelPicker)
+        unfold=slider(paperGroup,"Wrapped ↔ flat paper",100){p->apply(state.copy(unfold=p/100f))}
+        val paperButtons=row()
+        button(paperButtons,"Unfold"){animatePaper(1f)}
+        button(paperButtons,"Drape"){animatePaper(0f)}
+        paperGroup.addView(paperButtons)
+        val history=row();button(history,"Undo"){if(undo.isNotEmpty()){redo.addLast(state);apply(undo.removeLast())}}
+        button(history,"Redo"){if(redo.isNotEmpty()){undo.addLast(state);apply(redo.removeLast())}}
+        controls.addView(history)
+        listen(lessonPicker){i->val l=Lesson.entries[i];commit(state.copy(lesson=l,reference=false,compare=false));renderer?.reset(if(l==Lesson.PATTERN)panels[state.panel].middle else l.az)}
+        listen(bandPicker){i->apply(state.copy(selected=i))}
+        listen(panelPicker){i->commit(state.copy(panel=i,unfold=0f));renderer?.reset(panels[i].middle)}
+        reference.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(reference=v))}
+        compare.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.copy(compare=v))}
+        visible.setOnCheckedChangeListener{_,v->if(!syncing)commit(state.edit{it.copy(visible=v)})}
+        installGestures()
+        sync()
+        Filament.init();Gltfio.init()
+        thread(name="geometry-builder") {
+            try {
+                val buffer=Glb.create(SceneModel.all())
+                runOnUiThread {
+                    if(!closed)try{
+                        renderer=StudioRenderer(surface,buffer){i->apply(state.copy(selected=i))}
+                        renderer?.apply(state)
+                        renderer?.reset(if(state.lesson==Lesson.PATTERN)panels[state.panel].middle else state.lesson.az)
+                        status.text="Interactive 3D • drag to rotate • pinch to zoom"
+                    }catch(e:Exception){status.text="3D initialization failed: "+(e.message?:e.javaClass.simpleName)}
+                }
+            }catch(e:Exception){runOnUiThread{if(!closed)status.text="Geometry failed: "+e.message}}
+        }
+    }
+    private fun dp(n:Int)=(n*resources.displayMetrics.density).roundToInt()
+    private fun text(s:String,size:Int,bold:Boolean)=TextView(this).apply{
+        text=s;textSize=size.toFloat();setTextColor(Color.rgb(30,48,41));if(bold)setTypeface(typeface,android.graphics.Typeface.BOLD)
+        setPadding(0,dp(4),0,dp(4))
+    }
+    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+    private fun button(row:LinearLayout,label:String,action:()->Unit){
+        row.addView(Button(this).apply{text=label;isAllCaps=false;textSize=12f;setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(46),1f))
+    }
+    private fun spinner(items:List<String>)=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);minimumHeight=dp(44)}
+    private fun listen(s:Spinner,change:(Int)->Unit){s.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+        override fun onNothingSelected(p:android.widget.AdapterView<*>?){}
+        override fun onItemSelected(p:android.widget.AdapterView<*>?,v:View?,pos:Int,id:Long){if(!syncing)change(pos)}
+    }}
+    private fun slider(parent:LinearLayout,title:String,max:Int,change:(Int)->Unit):SeekBar {
+        parent.addView(text(title,13,true))
+        val bar=SeekBar(this).apply{this.max=max;contentDescription=title}
+        bar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(s:SeekBar?,p:Int,fromUser:Boolean){if(fromUser&&!syncing)change(p)}
+            override fun onStartTrackingTouch(s:SeekBar?){remember();animator?.cancel()}
+            override fun onStopTrackingTouch(s:SeekBar?){}
+        })
+        parent.addView(bar);return bar
+    }
+    private fun remember(){if(undo.size>=50)undo.removeFirst();undo.addLast(state);redo.clear()}
+    private fun commit(s:StudioState){if(s!=state){remember();apply(s)}}
+    private fun edit(f:(BandState)->BandState)=apply(state.edit(f))
+    private fun apply(s:StudioState){state=s;renderer?.apply(s);sync()}
+    private fun sync(){
+        syncing=true
+        lessonPicker.setSelection(state.lesson.ordinal);bandPicker.setSelection(state.selected);panelPicker.setSelection(state.panel)
+        val b=state.bands[state.selected]
+        reference.isChecked=state.reference;compare.isChecked=state.compare;visible.isChecked=b.visible
+        tilt.progress=(100+100*b.tilt).roundToInt();gap.progress=(100*b.gap).roundToInt();raise.progress=(100+100*b.raise).roundToInt()
+        unfold.progress=(state.unfold*100).roundToInt()
+        val p=state.lesson==Lesson.PATTERN
+        editGroup.visibility=if(p)View.GONE else View.VISIBLE
+        paperGroup.visibility=if(p)View.VISIBLE else View.GONE
+        compare.isEnabled=state.lesson!=Lesson.FRONT
+        info.text=when(state.lesson){
+            Lesson.FRONT->"Neckline and center front. Reference restores waist and hip lines."
+            Lesson.SIDE->"Inspect the level tapes. Reference shows the anchored pins and side seam."
+            Lesson.BACK->"Compare meeting and disconnected tape endpoints. Select a level to edit."
+            Lesson.PATTERN->"Follow the same outline, grainline and balance marks from paper to form. Educational approximation, not a cutting template."
+        }
+        syncing=false
+    }
+    private fun animatePaper(target:Float){
+        animator?.cancel();remember()
+        animator=ValueAnimator.ofFloat(state.unfold,target).apply{
+            duration=2400;interpolator=AccelerateDecelerateInterpolator()
+            addUpdateListener{apply(state.copy(unfold=it.animatedValue as Float))}
+            start()
+        }
+    }
+    private fun installGestures(){
+        val scale=ScaleGestureDetector(this,object:ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            override fun onScale(d:ScaleGestureDetector):Boolean{renderer?.scale(d.scaleFactor.toDouble());return true}
+        })
+        val gesture=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e:MotionEvent)=true
+            override fun onSingleTapConfirmed(e:MotionEvent):Boolean{renderer?.pick(e.x,e.y);return true}
+            override fun onDoubleTap(e:MotionEvent):Boolean{renderer?.focusBand(state.selected);return true}
+            override fun onScroll(e1:MotionEvent?,e2:MotionEvent,dx:Float,dy:Float):Boolean{
+                if(!scale.isInProgress&&e2.pointerCount==1)renderer?.orbit(-dx*.008,dy*.006)
+                return true
+            }
+        })
+        var fx=0f;var fy=0f;var two=false
+        surface.setOnTouchListener{_,e->
+            scale.onTouchEvent(e);gesture.onTouchEvent(e)
+            if(e.pointerCount==2&&e.actionMasked==MotionEvent.ACTION_MOVE){
+                val x=(e.getX(0)+e.getX(1))/2;val y=(e.getY(0)+e.getY(1))/2
+                if(two)renderer?.pan((fx-x)*.002,(y-fy)*.002)
+                fx=x;fy=y;two=true
+            }else if(e.actionMasked!=MotionEvent.ACTION_POINTER_DOWN)two=false
+            true
+        }
+    }
+    override fun onResume(){super.onResume();running=true;Choreographer.getInstance().postFrameCallback(callback)}
+    override fun onPause(){running=false;Choreographer.getInstance().removeFrameCallback(callback);animator?.pause();super.onPause()}
+    override fun onDestroy(){closed=true;animator?.cancel();renderer?.close();renderer=null;super.onDestroy()}
+}

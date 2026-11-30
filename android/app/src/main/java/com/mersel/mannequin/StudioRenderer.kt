@@ -1,0 +1,184 @@
+package com.mersel.mannequin
+
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.SurfaceView
+import com.google.android.filament.*
+import com.google.android.filament.android.UiHelper
+import com.google.android.filament.gltfio.*
+import java.nio.ByteBuffer
+import kotlin.math.*
+
+class StudioRenderer(private val surface:SurfaceView, buffer:ByteBuffer, private val selected:(Int)->Unit) {
+    private val engine=Engine.create()
+    private val scene=engine.createScene()
+    private val view=engine.createView()
+    private val renderer=engine.createRenderer()
+    private val em=EntityManager.get()
+    private val cameraEntity=em.create()
+    private val camera=engine.createCamera(cameraEntity)
+    private val provider=UbershaderProvider(engine)
+    private val loader=AssetLoader(engine,provider,em)
+    private val resources=ResourceLoader(engine)
+    private val asset=requireNotNull(loader.createAsset(buffer)){"Unable to load generated mannequin"}
+    private val rm=engine.renderableManager
+    private val tm=engine.transformManager
+    private val entities=mutableMapOf<String,Int>()
+    private val lights=mutableListOf<Int>()
+    private val ui=UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
+    private var swap:SwapChain?=null
+    private var width=1
+    private var height=1
+    private var closed=false
+    private var current=StudioState()
+    var az=0.0;private set
+    var elevation=.035;private set
+    var zoom=1.0;private set
+    private var aimY=-.12
+    private var aimX=0.0
+    private var aimZ=0.0
+    init {
+        resources.loadResources(asset)
+        asset.releaseSourceData()
+        scene.addEntities(asset.entities)
+        asset.entities.forEach { e -> asset.getName(e)?.let{entities[it]=e} }
+        view.scene=scene
+        view.camera=camera
+        camera.setExposure(16f,1f/125f,100f)
+        renderer.clearOptions=Renderer.ClearOptions().apply { clear=true;clearColor=floatArrayOf(.91f,.89f,.85f,1f) }
+        light(-.55f,-.8f,-.7f,100000f)
+        light(.65f,-.4f,.65f,60000f)
+        light(-.65f,.2f,.3f,28000f)
+        ui.renderCallback=object:UiHelper.RendererCallback {
+            override fun onNativeWindowChanged(s:Surface) {
+                swap?.let{engine.destroySwapChain(it)}
+                swap=engine.createSwapChain(s)
+            }
+            override fun onDetachedFromSurface() {
+                swap?.let{engine.destroySwapChain(it);engine.flushAndWait()};swap=null
+            }
+            override fun onResized(w:Int,h:Int) {
+                width=w.coerceAtLeast(1);height=h.coerceAtLeast(1)
+                view.viewport=Viewport(0,0,width,height)
+                updateCamera()
+            }
+        }
+        ui.attachTo(surface)
+        apply(current)
+    }
+    private fun light(x:Float,y:Float,z:Float,intensity:Float) {
+        val e=em.create()
+        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(1f,.96f,.91f).intensity(intensity).direction(x,y,z).castShadows(false).build(engine,e)
+        scene.addEntity(e);lights+=e
+    }
+    private fun visibility(name:String,show:Boolean) {
+        val e=entities[name]?:return
+        val i=rm.getInstance(e)
+        if(i!=0)rm.setLayerMask(i,255,if(show) 1 else 0)
+    }
+    private fun weights(name:String,values:FloatArray) {
+        val e=entities[name]?:return
+        val i=rm.getInstance(e)
+        if(i!=0)rm.setMorphWeights(i,values,0)
+    }
+    private fun translate(name:String,x:Double,z:Double) {
+        val e=entities[name]?:return
+        val i=tm.getInstance(e)
+        if(i!=0)tm.setTransform(i,floatArrayOf(1f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f,0f,x.toFloat(),0f,z.toFloat(),1f))
+    }
+    fun apply(s:StudioState) {
+        if(closed)return
+        current=s
+        val side=s.lesson==Lesson.SIDE
+        val back=s.lesson==Lesson.BACK
+        val front=s.lesson==Lesson.FRONT
+        val pattern=s.lesson==Lesson.PATTERN
+        for(name in entities.keys) {
+            if(!name.startsWith("a-")&&!name.startsWith("b-"))continue
+            val second=name.startsWith("b-")
+            val part=name.substring(2)
+            val show=when {
+                second&&!s.compare->false
+                part.startsWith("panel-")->pattern&&part.startsWith("panel-"+panels[s.panel].id).let{it && (part=="panel-"+panels[s.panel].id || part.startsWith("panel-"+panels[s.panel].id+"-"))}
+                part=="neck"->front||back
+                part=="front-center"->front
+                part=="back-center"||part=="princess"->back
+                part=="side-center"||part=="side-shoulder"||part.startsWith("pin-")||part.startsWith("corner-")->side&&s.reference&&!second
+                part.startsWith("badge-")||part.startsWith("equal-")->back&&s.reference&&!second
+                part.startsWith("band-")||part.startsWith("selected-")-> {
+                    val tokens=part.split("-")
+                    val index=tokens[1].toInt()
+                    val b=if(second) BandState() else s.bands[index]
+                    val highlighted=!second&&!s.compare&&s.selected==index
+                    val enabled=(side||back||(front&&s.reference&&index in listOf(1,3)))&&b.visible
+                    if(enabled) {
+                        val w=floatArrayOf(max(0f,b.tilt),max(0f,-b.tilt),b.gap,max(0f,b.raise),max(0f,-b.raise))
+                        weights(name,w)
+                    }
+                    enabled && (part.startsWith("selected-")==highlighted)
+                }
+                else->true
+            }
+            visibility(name,show)
+            if(pattern&&show&&part.startsWith("panel-")) {
+                val t=s.unfold.toDouble()
+                val flat=if(t<.3) 0.0 else smooth((t-.3)/.7)
+                val lift=if(t<.3) smooth(t/.3) else 1-flat
+                weights(name,floatArrayOf(flat.toFloat(),lift.toFloat()))
+            }
+        }
+        updateCamera()
+    }
+    fun orbit(dx:Double,dy:Double) {az+=dx;elevation=(elevation+dy).coerceIn(-.65,.65);updateCamera()}
+    fun scale(f:Double){zoom=(zoom*f).coerceIn(.7,3.5);updateCamera()}
+    fun pan(dx:Double,dy:Double){aimX+=cos(az)*dx;aimZ-=sin(az)*dx;aimY+=dy;updateCamera()}
+    fun reset(azimuth:Double) {az=azimuth;elevation=.035;zoom=1.0;aimY=-.12;aimX=0.0;aimZ=0.0;updateCamera()}
+    fun focusBand(index:Int){aimY=Form.levels[index];zoom=2.0;updateCamera()}
+    private fun updateCamera() {
+        val aspect=width.toDouble()/height
+        val comparison=current.compare
+        val shift=if(comparison) .59 else 0.0
+        translate("primary",-cos(az)*shift,sin(az)*shift)
+        translate("comparison",cos(az)*shift,-sin(az)*shift)
+        val span=if(comparison) 2.2 else if(current.lesson==Lesson.PATTERN) 2.0 else 1.2
+        val half=max(1.51,span/2/aspect)/zoom
+        camera.setProjection(Camera.Projection.ORTHO,-half*aspect,half*aspect,-half,half,.1,30.0)
+        val distance=6.0
+        camera.lookAt(aimX+sin(az)*cos(elevation)*distance,aimY+sin(elevation)*distance,aimZ+cos(az)*cos(elevation)*distance,
+            aimX,aimY,aimZ,0.0,1.0,0.0)
+    }
+    fun pick(x:Float,y:Float) {
+        if(closed)return
+        view.pick(x.toInt().coerceIn(0,width-1),(height-1-y.toInt()).coerceIn(0,height-1),Handler(Looper.getMainLooper())) { hit ->
+            if(!closed) {
+                val name=asset.getName(hit.renderable).orEmpty()
+                val match=Regex("a-(?:band|selected)-(\\d)-[01]").matchEntire(name)
+                match?.groupValues?.get(1)?.toIntOrNull()?.let(selected)
+            }
+        }
+    }
+    fun frame(time:Long) {
+        if(closed||!ui.isReadyToRender)return
+        val s=swap?:return
+        if(renderer.beginFrame(s,time)){renderer.render(view);renderer.endFrame()}
+    }
+    fun close() {
+        if(closed)return
+        closed=true
+        ui.detach()
+        scene.removeEntities(asset.entities)
+        loader.destroyAsset(asset)
+        resources.destroy()
+        loader.destroy()
+        provider.destroyMaterials()
+        provider.destroy()
+        lights.forEach{scene.removeEntity(it);engine.destroyEntity(it);em.destroy(it)}
+        engine.destroyRenderer(renderer)
+        engine.destroyView(view)
+        engine.destroyScene(scene)
+        engine.destroyCameraComponent(cameraEntity)
+        em.destroy(cameraEntity)
+        engine.destroy()
+    }
+}
