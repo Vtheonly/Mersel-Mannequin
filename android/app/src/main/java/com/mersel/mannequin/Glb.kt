@@ -103,7 +103,9 @@ object Glb {
             "materials" to mats,"accessors" to access,"bufferViews" to views,"buffers" to arr(obj("byteLength" to bin.size)),
             "images" to images,"textures" to textures,"samplers" to arr(obj("wrapS" to 10497,"wrapT" to 10497,"magFilter" to 9729,"minFilter" to 9987)),
             "extensionsUsed" to arr("KHR_materials_unlit"))
-        val json=doc.toString().toByteArray(Charsets.UTF_8)
+        // Android org.json escapes forward slashes. Filament's glTF parser looks up
+        // image MIME types literally, so image\/png fails texture-provider lookup.
+        val json=doc.toString().replace("\\/","/").toByteArray(Charsets.UTF_8)
         val padded=(json.size+3)/4*4
         val total=12+8+padded+8+bin.size
         return ByteBuffer.allocateDirect(total).order(ByteOrder.LITTLE_ENDIAN).apply {

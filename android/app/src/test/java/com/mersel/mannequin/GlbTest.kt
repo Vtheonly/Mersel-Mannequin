@@ -8,7 +8,10 @@ class GlbTest {
         val b=Glb.create(parts)
         assertEquals(0x46546c67,b.int);assertEquals(2,b.int);assertEquals(b.capacity(),b.int)
         val len=b.int;assertEquals(0x4e4f534a,b.int)
-        val bytes=ByteArray(len);b.get(bytes);val j=JSONObject(String(bytes))
+        val bytes=ByteArray(len);b.get(bytes);val raw=String(bytes)
+        assertTrue(raw.contains("image/png"))
+        assertFalse(raw.contains("image\\/png"))
+        val j=JSONObject(raw)
         assertEquals(parts.size,j.getJSONArray("meshes").length())
         assertEquals(2,j.getJSONArray("images").length())
         val body=j.getJSONArray("meshes").getJSONObject(parts.indexOfFirst{it.name=="body"})
@@ -32,7 +35,9 @@ class GlbTest {
             assertTrue(selected.all{it.color==SurfaceColor.PIECE_SELECT && it.morphs.size==4})
         }
         assertEquals(8,parts.count{it.name.startsWith("pin-")})
-        assertEquals(16,parts.count{it.morphs.size==5})
+        val bands=parts.filter{it.name.startsWith("band-")||it.name.startsWith("selected-")}
+        assertEquals(16,bands.size)
+        assertTrue(bands.all{it.morphs.isEmpty()})
     }
     @Test fun editOnlyAffectsSelectedBand() {
         val s=StudioState(selected=2).edit{it.copy(tilt=.5f)}

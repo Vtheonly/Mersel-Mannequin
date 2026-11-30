@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
 mkdir -p visual-evidence
+# Use a modest phone-sized software-rendered display; do not bypass image assertions.
+adb shell wm size 720x1600 || exit $?
+adb shell wm density 320 || exit $?
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
+adb logcat -c || true
 gradle --no-daemon assembleDebug assembleDebugAndroidTest || exit $?
 adb install -r app/build/outputs/apk/debug/app-debug.apk || exit $?
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit $?
