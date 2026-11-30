@@ -351,9 +351,13 @@ class MainActivity:Activity() {
     private fun animatePaper(target:Float){
         animator?.cancel();remember()
         if(target<1f&&state.boardOnly){apply(state.copy(boardOnly=false));renderer?.reset(panels[state.panel].boardAngle)}
+        val animatedPanel=state.panel
         animator=ValueAnimator.ofFloat(state.unfold,target).apply{
             duration=2400;interpolator=AccelerateDecelerateInterpolator()
-            addUpdateListener{apply(state.withUnfold(it.animatedValue as Float))}
+            addUpdateListener{
+                val value=it.animatedValue as Float
+                apply(state.copy(pieceProgress=state.pieceProgress+(animatedPanel to value),boardOnly=state.boardOnly&&value==1f))
+            }
             start()
         }
     }
